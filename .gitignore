@@ -1,0 +1,4 @@
+/app
+/domofon-web
+*.log
+.env

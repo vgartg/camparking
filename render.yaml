@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: domofon-web
+    runtime: go
+    plan: free
+    region: frankfurt
+    buildCommand: go build -trimpath -ldflags "-s -w" -o app .
+    startCommand: ./app
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: APP_USERNAME
+        sync: false
+      - key: APP_PASSWORD
+        sync: false
+      - key: APP_TOTP_SECRET
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: domofon-kv
+          property: connectionString
+
+  - type: keyvalue
+    name: domofon-kv
+    plan: free
+    region: frankfurt
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
