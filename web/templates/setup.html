@@ -1,0 +1,47 @@
+{{define "content"}}
+<header class="top">
+  <h1>Вход в Дом.ру</h1>
+  <form method="post" action="/logout"><button class="btn ghost">Выйти</button></form>
+</header>
+
+<section class="card narrow">
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+  {{if eq .Step "phone"}}
+    <p class="muted">Нужен один раз: сайт получит доступ к камерам и двери вашего аккаунта «Умный Дом.ру». Токен хранится на сервере в зашифрованном виде.</p>
+    <form method="post" action="/setup/phone" class="stack">
+      <label>Номер телефона, привязанный к Дом.ру<input name="phone" type="tel" placeholder="+7 900 000-00-00" autocomplete="tel" required></label>
+      <button class="btn primary">Получить список договоров</button>
+    </form>
+    <details class="alt">
+      <summary>Войти по номеру договора и паролю</summary>
+      <form method="post" action="/setup/password" class="stack">
+        <label>Номер договора / логин<input name="login" required></label>
+        <label>Пароль от личного кабинета<input name="password" type="password" required></label>
+        <button class="btn">Войти</button>
+      </form>
+    </details>
+    {{if .LoggedIn}}<p><a href="/">← Назад к камерам</a></p>{{end}}
+  {{end}}
+
+  {{if eq .Step "accounts"}}
+    <p>Номер {{.Phone}}. Выберите договор — на этот номер придёт SMS с кодом.</p>
+    <form method="post" action="/setup/account" class="stack">
+      {{range $i, $a := .Accounts}}
+        <label class="radio"><input type="radio" name="account" value="{{$i}}" {{if eq $i 0}}checked{{end}}> {{if $a.Address}}{{$a.Address}}{{else}}Договор {{$a.AccountID}}{{end}}</label>
+      {{end}}
+      <button class="btn primary">Отправить SMS</button>
+    </form>
+    <p><a href="/setup">← Другой номер</a></p>
+  {{end}}
+
+  {{if eq .Step "sms"}}
+    <p>Код отправлен на {{.Phone}}.</p>
+    <form method="post" action="/setup/sms" class="stack">
+      <label>Код из SMS<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required autofocus></label>
+      <button class="btn primary">Подтвердить</button>
+    </form>
+    <p><a href="/setup">← Начать заново</a></p>
+  {{end}}
+</section>
+{{end}}

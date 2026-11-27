@@ -1,0 +1,49 @@
+{{define "content"}}
+<header class="top">
+  <h1>Домофон</h1>
+  <div class="row">
+    <a class="btn ghost" href="/setup">Аккаунт</a>
+    <form method="post" action="/logout"><button class="btn ghost">Выйти</button></form>
+  </div>
+</header>
+
+{{if .Error}}<p class="error">Не удалось загрузить устройства: {{.Error}}</p>{{end}}
+
+<section class="grid">
+  {{range .Doors}}
+  <article class="card cam" data-place="{{.PlaceID}}" data-door="{{.ID}}" data-camera="{{.CameraID}}">
+    <div class="screen">
+      <img class="snap" alt="{{.Name}}">
+      <video class="live" playsinline muted hidden></video>
+      <span class="badge">фото</span>
+    </div>
+    <div class="info">
+      <h2>{{.Name}}</h2>
+      {{if .Address}}<p class="muted small">{{.Address}}</p>{{end}}
+    </div>
+    <div class="actions">
+      {{if .CameraID}}<button class="btn js-live">▶ Видео</button>{{end}}
+      {{if .AllowOpen}}<button class="btn open js-open"><span class="fill"></span><span class="label">🔓 Удерживайте, чтобы открыть</span></button>{{end}}
+    </div>
+  </article>
+  {{end}}
+  {{range .Cameras}}
+  <article class="card cam" data-camera="{{.ID}}">
+    <div class="screen">
+      <img class="snap" alt="{{.Name}}">
+      <video class="live" playsinline muted hidden></video>
+      <span class="badge">фото</span>
+    </div>
+    <div class="info"><h2>{{.Name}}</h2></div>
+    <div class="actions"><button class="btn js-live">▶ Видео</button></div>
+  </article>
+  {{end}}
+</section>
+
+{{if and (not .Doors) (not .Cameras) (not .Error)}}<p class="muted">В аккаунте не найдено домофонов и камер.</p>{{end}}
+
+<p class="muted small foot">Разговор через домофон в этой версии недоступен: для него нужен SIP по UDP, а бесплатный хостинг его не пропускает.</p>
+<div id="toast" class="toast" hidden></div>
+<script src="/static/mpegts.min.js"></script>
+<script src="/static/app.js"></script>
+{{end}}
