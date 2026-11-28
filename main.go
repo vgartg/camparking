@@ -31,7 +31,7 @@ func main() {
 		// no WriteTimeout: live video streams are long responses
 	}
 	go func() {
-		slog.Info("listening", "port", cfg.Port, "redis", cfg.RedisURL != "", "totp", cfg.TOTPSecret != "")
+		slog.Info("listening", "port", cfg.Port, "redis", cfg.RedisURL != "")
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("server", "err", err)
 			os.Exit(1)

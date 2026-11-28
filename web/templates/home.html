@@ -1,48 +1,47 @@
 {{define "content"}}
-<header class="top">
-  <h1>Домофон</h1>
-  <div class="row">
-    <a class="btn ghost" href="/setup">Аккаунт</a>
-    <form method="post" action="/logout"><button class="btn ghost">Выйти</button></form>
-  </div>
+<header class="bar">
+  <div class="brand"><i></i>Домофон</div>
+  <nav>
+    <a class="btn flat small" href="/setup">Аккаунт</a>
+    <form method="post" action="/logout"><button class="btn flat small">Выйти</button></form>
+  </nav>
 </header>
 
-{{if .Error}}<p class="error">Не удалось загрузить устройства: {{.Error}}</p>{{end}}
+{{if .Error}}<div class="error">Не удалось загрузить устройства: {{.Error}}</div>{{end}}
 
 <section class="grid">
   {{range .Doors}}
-  <article class="card cam" data-place="{{.PlaceID}}" data-door="{{.ID}}" data-camera="{{.CameraID}}">
+  <article class="cam" data-place="{{.PlaceID}}" data-door="{{.ID}}" data-camera="{{.CameraID}}">
     <div class="screen">
       <img class="snap" alt="{{.Name}}">
       <video class="live" playsinline muted hidden></video>
       <span class="badge">фото</span>
     </div>
-    <div class="info">
+    <div class="meta">
       <h2>{{.Name}}</h2>
-      {{if .Address}}<p class="muted small">{{.Address}}</p>{{end}}
+      {{if .Address}}<p>{{.Address}}</p>{{end}}
     </div>
     <div class="actions">
-      {{if .CameraID}}<button class="btn js-live">▶ Видео</button>{{end}}
-      {{if .AllowOpen}}<button class="btn open js-open"><span class="fill"></span><span class="label">🔓 Удерживайте, чтобы открыть</span></button>{{end}}
+      {{if .CameraID}}<button class="btn js-live"><svg><use href="#i-play"/></svg><span>Видео</span></button>{{end}}
+      {{if .AllowOpen}}<button class="btn open js-open"><span class="fill"></span><span class="label"><svg><use href="#i-door"/></svg><span class="text">Открыть дверь</span></span></button>{{end}}
     </div>
   </article>
   {{end}}
   {{range .Cameras}}
-  <article class="card cam" data-camera="{{.ID}}">
+  <article class="cam" data-camera="{{.ID}}">
     <div class="screen">
       <img class="snap" alt="{{.Name}}">
       <video class="live" playsinline muted hidden></video>
       <span class="badge">фото</span>
     </div>
-    <div class="info"><h2>{{.Name}}</h2></div>
-    <div class="actions"><button class="btn js-live">▶ Видео</button></div>
+    <div class="meta"><h2>{{.Name}}</h2></div>
+    <div class="actions"><button class="btn js-live"><svg><use href="#i-play"/></svg><span>Видео</span></button></div>
   </article>
   {{end}}
 </section>
 
-{{if and (not .Doors) (not .Cameras) (not .Error)}}<p class="muted">В аккаунте не найдено домофонов и камер.</p>{{end}}
+{{if and (not .Doors) (not .Cameras) (not .Error)}}<p class="empty">В аккаунте нет домофонов и камер.</p>{{end}}
 
-<p class="muted small foot">Разговор через домофон в этой версии недоступен: для него нужен SIP по UDP, а бесплатный хостинг его не пропускает.</p>
 <div id="toast" class="toast" hidden></div>
 <script src="/static/mpegts.min.js"></script>
 <script src="/static/app.js"></script>

@@ -28,7 +28,6 @@ const backupCookie = "dw_backup"
 type App struct {
 	cfg      Config
 	sessions *Sessions
-	totp     *TOTP
 	limiter  *Limiter
 	store    *Store
 	domru    *Domru
@@ -68,10 +67,6 @@ func newApp(cfg Config) (*App, error) {
 		pages:     map[string]*template.Template{},
 		snapCache: map[string]snapEntry{},
 	}
-	if cfg.TOTPSecret != "" {
-		key, _ := decodeBase32(cfg.TOTPSecret)
-		a.totp = &TOTP{key: key}
-	}
 	for _, p := range []string{"login", "setup", "home"} {
 		t, err := template.ParseFS(templateFS, "web/templates/layout.html", "web/templates/"+p+".html")
 		if err != nil {
@@ -110,7 +105,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		h.Set("X-Robots-Tag", "noindex, nofollow")
@@ -140,9 +135,13 @@ func (a *App) auth(next http.HandlerFunc) http.Handler {
 }
 
 func sameOrigin(r *http.Request) bool {
+	// Modern browsers say exactly where a request comes from.
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
+		return site == "same-origin"
+	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {
-		return r.Header.Get("Sec-Fetch-Site") == "" || r.Header.Get("Sec-Fetch-Site") == "same-origin"
+		return true // non-browser client: the session cookie (SameSite=Strict) still applies
 	}
 	u, err := url.Parse(origin)
 	return err == nil && u.Host == r.Host
@@ -189,13 +188,13 @@ func (a *App) loginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	a.render(w, "login", map[string]any{"TOTP": a.totp != nil})
+	a.render(w, "login", nil)
 }
 
 func (a *App) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	now := time.Now()
-	data := map[string]any{"TOTP": a.totp != nil}
+	data := map[string]any{"Username": r.FormValue("username")}
 	if !sameOrigin(r) {
 		http.Error(w, "bad origin", http.StatusForbidden)
 		return
@@ -209,13 +208,12 @@ func (a *App) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	userOK := constantEqual(r.FormValue("username"), a.cfg.Username)
 	passOK := constantEqual(r.FormValue("password"), a.cfg.Password)
-	totpOK := a.totp == nil || (userOK && passOK && a.totp.verify(r.FormValue("code"), now))
-	if !(userOK && passOK && totpOK) {
+	if !(userOK && passOK) {
 		a.limiter.fail(ip, now)
 		slog.Warn("login failed", "ip", ip)
 		time.Sleep(700 * time.Millisecond)
 		w.WriteHeader(http.StatusUnauthorized)
-		data["Error"] = "Неверный логин, пароль или код."
+		data["Error"] = "Неверный логин или пароль."
 		a.render(w, "login", data)
 		return
 	}
@@ -473,7 +471,6 @@ func (a *App) apiDiag(w http.ResponseWriter, r *http.Request) {
 		"domru_api_ms":     took.Milliseconds(),
 		"logged_in":        a.store.Get(r.Context()) != nil,
 		"redis":            a.store.rdb != nil,
-		"totp":             a.totp != nil,
 	}
 	if err != nil {
 		res["domru_api_error"] = err.Error()

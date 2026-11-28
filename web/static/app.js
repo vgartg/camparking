@@ -45,12 +45,17 @@
     loadSnap();
 
     // ---- live video ----
+    function setLiveBtn(on) {
+      if (!liveBtn) return;
+      liveBtn.querySelector('use').setAttribute('href', on ? '#i-stop' : '#i-play');
+      liveBtn.querySelector('span').textContent = on ? 'Стоп' : 'Видео';
+    }
     function stopLive() {
       clearTimeout(liveTimer);
       if (player) { try { player.destroy(); } catch (e) {} player = null; }
       video.hidden = true; img.hidden = false;
       badge.textContent = 'фото'; badge.classList.remove('on');
-      if (liveBtn) liveBtn.textContent = '▶ Видео';
+      setLiveBtn(false);
       nextSnap(0);
     }
     function startLive() {
@@ -67,8 +72,8 @@
       player.load();
       video.hidden = false; img.hidden = true; video.controls = true;
       var pr = player.play(); if (pr && pr.catch) pr.catch(function () {});
-      badge.textContent = '● LIVE'; badge.classList.add('on');
-      liveBtn.textContent = '■ Стоп';
+      badge.textContent = 'live'; badge.classList.add('on');
+      setLiveBtn(true);
       liveTimer = setTimeout(stopLive, LIVE_LIMIT);
     }
     if (liveBtn) liveBtn.addEventListener('click', function () { player ? stopLive() : startLive(); });
@@ -76,13 +81,18 @@
     // ---- hold to open ----
     if (openBtn) {
       var HOLD = 1200, holdTimer = null, busy = false;
-      var label = openBtn.querySelector('.label');
+      var label = openBtn.querySelector('.text');
       var idle = label.textContent;
-      function cancel() { clearTimeout(holdTimer); openBtn.classList.remove('holding'); }
+      var pressedAt = 0;
+      function cancel(e) {
+        if (!openBtn.classList.contains('holding')) return;
+        clearTimeout(holdTimer); openBtn.classList.remove('holding');
+        if (e && e.type === 'pointerup' && Date.now() - pressedAt < HOLD) toast('Удерживайте кнопку, чтобы открыть', true);
+      }
       openBtn.addEventListener('pointerdown', function (e) {
         if (busy) return;
         e.preventDefault();
-        openBtn.classList.add('holding');
+        openBtn.classList.add('holding'); pressedAt = Date.now();
         holdTimer = setTimeout(doOpen, HOLD);
       });
       ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { openBtn.addEventListener(ev, cancel); });
@@ -96,7 +106,7 @@
           body: JSON.stringify({ place: +card.dataset.place, door: +card.dataset.door })
         }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
           .then(function (res) {
-            if (res.ok) { toast('Дверь открыта ✅'); openBtn.classList.add('done'); }
+            if (res.ok) { toast('Дверь открыта'); openBtn.classList.add('done'); }
             else toast('Не открылось: ' + (res.j.error || 'ошибка'), true);
           })
           .catch(function () { toast('Нет связи с сервером', true); })

@@ -13,8 +13,6 @@ services:
         sync: false
       - key: APP_PASSWORD
         sync: false
-      - key: APP_TOTP_SECRET
-        sync: false
       - key: SESSION_SECRET
         generateValue: true
       - key: REDIS_URL

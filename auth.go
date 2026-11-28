@@ -2,13 +2,9 @@ package main
 
 import (
 	"crypto/hmac"
-	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base32"
 	"encoding/base64"
-	"encoding/binary"
-	"fmt"
 	"net"
 	"net/http"
 	"strconv"
@@ -80,47 +76,6 @@ func (s *Sessions) sign(payload string) string {
 func constantEqual(a, b string) bool {
 	ha, hb := sha256.Sum256([]byte(a)), sha256.Sum256([]byte(b))
 	return subtle.ConstantTimeCompare(ha[:], hb[:]) == 1
-}
-
-// ---------- TOTP (RFC 6238, SHA1, 30 s, 6 digits) ----------
-
-func decodeBase32(s string) ([]byte, error) {
-	s = strings.TrimRight(strings.ToUpper(s), "=")
-	return base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(s)
-}
-
-func totpCode(key []byte, counter uint64) string {
-	var buf [8]byte
-	binary.BigEndian.PutUint64(buf[:], counter)
-	m := hmac.New(sha1.New, key)
-	m.Write(buf[:])
-	sum := m.Sum(nil)
-	off := sum[len(sum)-1] & 0x0f
-	v := binary.BigEndian.Uint32(sum[off:off+4]) & 0x7fffffff
-	return fmt.Sprintf("%06d", v%1000000)
-}
-
-type TOTP struct {
-	key      []byte
-	mu       sync.Mutex
-	lastUsed uint64 // replay protection: a code is accepted once
-}
-
-func (t *TOTP) verify(code string, now time.Time) bool {
-	code = strings.TrimSpace(code)
-	if len(code) != 6 {
-		return false
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	cur := uint64(now.Unix() / 30)
-	for _, c := range []uint64{cur - 1, cur, cur + 1} {
-		if c > t.lastUsed && subtle.ConstantTimeCompare([]byte(totpCode(t.key, c)), []byte(code)) == 1 {
-			t.lastUsed = c
-			return true
-		}
-	}
-	return false
 }
 
 // ---------- brute-force limiter ----------

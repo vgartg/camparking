@@ -1,12 +1,15 @@
 {{define "content"}}
-<section class="card narrow">
-  <h1>🔒 Домофон</h1>
-  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
-  <form method="post" action="/login" class="stack">
-    <label>Логин<input name="username" autocomplete="username" required autofocus></label>
-    <label>Пароль<input name="password" type="password" autocomplete="current-password" required></label>
-    {{if .TOTP}}<label>Код из приложения-аутентификатора<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>{{end}}
-    <button class="btn primary" type="submit">Войти</button>
-  </form>
-</section>
+<div class="center">
+  <section class="panel">
+    <h1>Вход</h1>
+    {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
+    <form method="post" action="/login" class="form">
+      <label class="field"><svg><use href="#i-user"/></svg>
+        <input name="username" placeholder="Логин" aria-label="Логин" autocomplete="username" value="{{.Username}}" required autofocus></label>
+      <label class="field"><svg><use href="#i-lock"/></svg>
+        <input name="password" type="password" placeholder="Пароль" aria-label="Пароль" autocomplete="current-password" required></label>
+      <button class="btn red wide" type="submit">Войти</button>
+    </form>
+  </section>
+</div>
 {{end}}

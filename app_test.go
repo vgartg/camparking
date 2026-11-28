@@ -12,20 +12,6 @@ import (
 	"time"
 )
 
-func TestTOTPRFCVector(t *testing.T) {
-	if got := totpCode([]byte("12345678901234567890"), 59/30); got != "287082" {
-		t.Fatalf("got %s", got)
-	}
-	tt := &TOTP{key: []byte("12345678901234567890")}
-	now := time.Unix(59, 0)
-	if !tt.verify("287082", now) {
-		t.Fatal("valid code rejected")
-	}
-	if tt.verify("287082", now) {
-		t.Fatal("replayed code accepted")
-	}
-}
-
 func TestNormalizePhone(t *testing.T) {
 	for in, want := range map[string]string{"+7 (900) 123-45-67": "+79001234567", "89001234567": "+79001234567", "9001234567": "+79001234567"} {
 		if got, err := normalizePhone(in); err != nil || got != want {
@@ -168,7 +154,7 @@ func TestEndToEnd(t *testing.T) {
 	if r := post("/login", url.Values{"username": {"owner"}, "password": {"wrong"}}); r.StatusCode != 401 {
 		t.Fatalf("wrong password: %d", r.StatusCode)
 	}
-	if r := post("/login", url.Values{"username": {"owner"}, "password": {cfg.Password}}); !strings.Contains(body(r), "Вход в Дом.ру") {
+	if r := post("/login", url.Values{"username": {"owner"}, "password": {cfg.Password}}); !strings.Contains(body(r), "Подключение аккаунта") {
 		t.Fatal("expected redirect to setup after login")
 	}
 	if !strings.Contains(body(post("/setup/phone", url.Values{"phone": {"8 900 123-45-67"}})), "ул. Тестовая") {
@@ -217,4 +203,30 @@ func mustGet(t *testing.T, c *http.Client, u string) *http.Response {
 		t.Fatal(err)
 	}
 	return r
+}
+
+func TestSameOrigin(t *testing.T) {
+	mk := func(h map[string]string) *http.Request {
+		r := httptest.NewRequest("POST", "https://site.example/login", nil)
+		for k, v := range h {
+			r.Header.Set(k, v)
+		}
+		return r
+	}
+	cases := []struct {
+		h    map[string]string
+		want bool
+	}{
+		{map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "null"}, true},
+		{map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}, false},
+		{map[string]string{"Sec-Fetch-Site": "same-site"}, false},
+		{map[string]string{"Origin": "https://site.example"}, true},
+		{map[string]string{"Origin": "null"}, false},
+		{map[string]string{"Origin": "https://evil.example"}, false},
+	}
+	for i, c := range cases {
+		if got := sameOrigin(mk(c.h)); got != c.want {
+			t.Errorf("case %d: got %v", i, got)
+		}
+	}
 }

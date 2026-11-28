@@ -1,47 +1,53 @@
 {{define "content"}}
-<header class="top">
-  <h1>Вход в Дом.ру</h1>
-  <form method="post" action="/logout"><button class="btn ghost">Выйти</button></form>
-</header>
+<div class="center">
+  <section class="panel">
+    <h1>Дом.ру</h1>
+    {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
 
-<section class="card narrow">
-  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
-
-  {{if eq .Step "phone"}}
-    <p class="muted">Нужен один раз: сайт получит доступ к камерам и двери вашего аккаунта «Умный Дом.ру». Токен хранится на сервере в зашифрованном виде.</p>
-    <form method="post" action="/setup/phone" class="stack">
-      <label>Номер телефона, привязанный к Дом.ру<input name="phone" type="tel" placeholder="+7 900 000-00-00" autocomplete="tel" required></label>
-      <button class="btn primary">Получить список договоров</button>
-    </form>
-    <details class="alt">
-      <summary>Войти по номеру договора и паролю</summary>
-      <form method="post" action="/setup/password" class="stack">
-        <label>Номер договора / логин<input name="login" required></label>
-        <label>Пароль от личного кабинета<input name="password" type="password" required></label>
-        <button class="btn">Войти</button>
+    {{if eq .Step "phone"}}
+      <p>Подключение аккаунта. Нужно один раз.</p>
+      <form method="post" action="/setup/phone" class="form">
+        <label class="field"><svg><use href="#i-phone"/></svg>
+          <input name="phone" type="tel" placeholder="Номер телефона" aria-label="Номер телефона" autocomplete="tel" required autofocus></label>
+        <button class="btn red wide">Продолжить</button>
       </form>
-    </details>
-    {{if .LoggedIn}}<p><a href="/">← Назад к камерам</a></p>{{end}}
-  {{end}}
+      <details class="alt">
+        <summary>Войти по номеру договора</summary>
+        <form method="post" action="/setup/password" class="form">
+          <label class="field"><svg><use href="#i-hash"/></svg>
+            <input name="login" placeholder="Номер договора" aria-label="Номер договора" required></label>
+          <label class="field"><svg><use href="#i-lock"/></svg>
+            <input name="password" type="password" placeholder="Пароль от личного кабинета" aria-label="Пароль" required></label>
+          <button class="btn red wide">Войти</button>
+        </form>
+      </details>
+    {{end}}
 
-  {{if eq .Step "accounts"}}
-    <p>Номер {{.Phone}}. Выберите договор — на этот номер придёт SMS с кодом.</p>
-    <form method="post" action="/setup/account" class="stack">
-      {{range $i, $a := .Accounts}}
-        <label class="radio"><input type="radio" name="account" value="{{$i}}" {{if eq $i 0}}checked{{end}}> {{if $a.Address}}{{$a.Address}}{{else}}Договор {{$a.AccountID}}{{end}}</label>
-      {{end}}
-      <button class="btn primary">Отправить SMS</button>
-    </form>
-    <p><a href="/setup">← Другой номер</a></p>
-  {{end}}
+    {{if eq .Step "accounts"}}
+      <p>Выберите договор — на {{.Phone}} придёт SMS.</p>
+      <form method="post" action="/setup/account" class="form">
+        {{range $i, $a := .Accounts}}
+          <label class="choice"><input type="radio" name="account" value="{{$i}}" {{if eq $i 0}}checked{{end}}>
+            <span>{{if $a.Address}}{{$a.Address}}{{else}}Договор {{$a.AccountID}}{{end}}</span></label>
+        {{end}}
+        <button class="btn red wide">Отправить код</button>
+      </form>
+    {{end}}
 
-  {{if eq .Step "sms"}}
-    <p>Код отправлен на {{.Phone}}.</p>
-    <form method="post" action="/setup/sms" class="stack">
-      <label>Код из SMS<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required autofocus></label>
-      <button class="btn primary">Подтвердить</button>
-    </form>
-    <p><a href="/setup">← Начать заново</a></p>
-  {{end}}
-</section>
+    {{if eq .Step "sms"}}
+      <p>Код отправлен на {{.Phone}}</p>
+      <form method="post" action="/setup/sms" class="form">
+        <label class="field"><svg><use href="#i-key"/></svg>
+          <input name="code" inputmode="numeric" placeholder="Код из SMS" aria-label="Код из SMS" autocomplete="one-time-code" maxlength="8" required autofocus></label>
+        <button class="btn red wide">Подтвердить</button>
+      </form>
+    {{end}}
+
+    <div class="links">
+      {{if ne .Step "phone"}}<a href="/setup">Начать заново</a>{{end}}
+      {{if .LoggedIn}}<a href="/">К камерам</a>{{end}}
+    </div>
+  </section>
+  <form method="post" action="/logout"><button class="btn flat small">Выйти</button></form>
+</div>
 {{end}}

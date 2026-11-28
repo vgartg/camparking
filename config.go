@@ -11,7 +11,6 @@ type Config struct {
 	Port          string
 	Username      string
 	Password      string
-	TOTPSecret    string // base32, optional
 	SessionSecret string
 	RedisURL      string // optional; without it credentials live in memory only
 	DomruBaseURL  string
@@ -23,7 +22,6 @@ func loadConfig() (Config, error) {
 		Port:          getenv("PORT", "8080"),
 		Username:      getenv("APP_USERNAME", "admin"),
 		Password:      os.Getenv("APP_PASSWORD"),
-		TOTPSecret:    strings.ToUpper(strings.ReplaceAll(os.Getenv("APP_TOTP_SECRET"), " ", "")),
 		SessionSecret: os.Getenv("SESSION_SECRET"),
 		RedisURL:      os.Getenv("REDIS_URL"),
 		DomruBaseURL:  strings.TrimRight(getenv("DOMRU_BASE_URL", "https://myhome.proptech.ru"), "/"),
@@ -35,11 +33,6 @@ func loadConfig() (Config, error) {
 	if len(c.SessionSecret) < 32 {
 		return c, errors.New("SESSION_SECRET must be set and at least 32 characters long")
 	}
-	if c.TOTPSecret != "" {
-		if _, err := decodeBase32(c.TOTPSecret); err != nil {
-			return c, errors.New("APP_TOTP_SECRET is not valid base32")
-		}
-	}
 	return c, nil
 }
 
@@ -50,7 +43,7 @@ func (c Config) deriveKey(purpose string) []byte {
 	h.Write([]byte(c.SessionSecret))
 	if purpose == "session" {
 		// Changing the password invalidates every existing session.
-		h.Write([]byte("/" + c.Username + "/" + c.Password + "/" + c.TOTPSecret))
+		h.Write([]byte("/" + c.Username + "/" + c.Password))
 	}
 	return h.Sum(nil)
 }
