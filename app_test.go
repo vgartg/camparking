@@ -1,0 +1,220 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestTOTPRFCVector(t *testing.T) {
+	if got := totpCode([]byte("12345678901234567890"), 59/30); got != "287082" {
+		t.Fatalf("got %s", got)
+	}
+	tt := &TOTP{key: []byte("12345678901234567890")}
+	now := time.Unix(59, 0)
+	if !tt.verify("287082", now) {
+		t.Fatal("valid code rejected")
+	}
+	if tt.verify("287082", now) {
+		t.Fatal("replayed code accepted")
+	}
+}
+
+func TestNormalizePhone(t *testing.T) {
+	for in, want := range map[string]string{"+7 (900) 123-45-67": "+79001234567", "89001234567": "+79001234567", "9001234567": "+79001234567"} {
+		if got, err := normalizePhone(in); err != nil || got != want {
+			t.Fatalf("%q: %q %v", in, got, err)
+		}
+	}
+	if _, err := normalizePhone("123"); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestCrypterAndBackup(t *testing.T) {
+	c := newCrypter(make([]byte, 32))
+	s, _ := newStore("", c)
+	blob := s.backup(&Creds{AccessToken: "secret-access", RefreshToken: "r1", OperatorID: 2})
+	if strings.Contains(blob, "r1") {
+		t.Fatal("not encrypted")
+	}
+	got, err := s.fromBackup(blob)
+	if err != nil || got.RefreshToken != "r1" || got.OperatorID != 2 || got.AccessToken != "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := newStore("", newCrypter(make([]byte, 32))); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := newStore("", newCrypter([]byte("01234567890123456789012345678901")))
+	if _, err := other.fromBackup(blob); err == nil {
+		t.Fatal("decrypted with wrong key")
+	}
+}
+
+func TestLimiter(t *testing.T) {
+	l := newLimiter()
+	now := time.Now()
+	for i := 0; i < 5; i++ {
+		l.fail("1.1.1.1", now)
+	}
+	if l.allowed("1.1.1.1", now) {
+		t.Fatal("ip should be blocked")
+	}
+	if !l.allowed("2.2.2.2", now) {
+		t.Fatal("other ip blocked")
+	}
+	if !l.allowed("1.1.1.1", now.Add(16*time.Minute)) {
+		t.Fatal("block should expire")
+	}
+}
+
+// fakeDomru imitates the upstream API closely enough for an end-to-end run.
+func fakeDomru(t *testing.T, opened *int, refreshed *int) *httptest.Server {
+	jpeg := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 'J', 'F', 'I', 'F', 0}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /auth/v2/login/{phone}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("phone") != "+79001234567" {
+			t.Errorf("phone %q", r.PathValue("phone"))
+		}
+		w.Write([]byte(`[{"accountId":"777","address":"ул. Тестовая, 1","operatorId":2,"placeId":10,"profileId":null,"subscriberId":5}]`))
+	})
+	mux.HandleFunc("POST /auth/v2/confirmation/{phone}", func(w http.ResponseWriter, r *http.Request) {})
+	mux.HandleFunc("POST /auth/v3/auth/{phone}/confirmation", func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		json.NewDecoder(r.Body).Decode(&b)
+		if b["confirm1"] != "1234" || b["accountId"] != "777" || b["subscriberId"] != "5" {
+			w.WriteHeader(400)
+			return
+		}
+		w.Write([]byte(`{"accessToken":"old","refreshToken":"R","operatorId":2}`))
+	})
+	mux.HandleFunc("GET /auth/v2/session/refresh", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Bearer") != "R" {
+			w.WriteHeader(401)
+			return
+		}
+		*refreshed++
+		w.Write([]byte(`{"accessToken":"new","refreshToken":"R","operatorId":2}`))
+	})
+	authed := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer new" || r.Header.Get("Operator") != "2" {
+				w.WriteHeader(401)
+				return
+			}
+			h(w, r)
+		}
+	}
+	mux.HandleFunc("GET /rest/v1/subscriberplaces", authed(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[{"place":{"id":10,"address":{"visibleAddress":"ул. Тестовая, 1"},"accessControls":[{"id":20,"name":"Подъезд 1","forpostGroupId":"99","allowOpen":true,"allowVideo":true,"externalCameraId":null}]}}]}`))
+	}))
+	mux.HandleFunc("GET /rest/v1/forpost/cameras", authed(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[{"ID":555,"Name":"Домофон","IsActive":1,"ParentGroups":[{"ID":99}]},{"ID":556,"Name":"Двор","IsActive":1,"ParentGroups":[]}]}`))
+	}))
+	mux.HandleFunc("GET /rest/v1/forpost/cameras/{id}/snapshots", authed(func(w http.ResponseWriter, r *http.Request) { w.Write(jpeg) }))
+	mux.HandleFunc("POST /rest/v1/places/10/accesscontrols/20/actions", authed(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]string
+		json.NewDecoder(r.Body).Decode(&b)
+		if b["name"] == "accessControlOpen" {
+			*opened++
+		}
+	}))
+	return httptest.NewServer(mux)
+}
+
+func TestEndToEnd(t *testing.T) {
+	opened, refreshed := 0, 0
+	up := fakeDomru(t, &opened, &refreshed)
+	defer up.Close()
+
+	cfg := Config{Username: "owner", Password: "correct-horse-battery", SessionSecret: strings.Repeat("s", 40),
+		DomruBaseURL: up.URL, InsecureDev: true}
+	app, err := newApp(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(app.routes())
+	defer srv.Close()
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	post := func(path string, form url.Values) *http.Response {
+		req, _ := http.NewRequest("POST", srv.URL+path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", srv.URL)
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	body := func(r *http.Response) string { b, _ := io.ReadAll(r.Body); r.Body.Close(); return string(b) }
+
+	// Everything is closed without a session.
+	for _, p := range []string{"/api/snapshot?camera=555", "/api/stream/555", "/api/diag"} {
+		if r, _ := http.Get(srv.URL + p); r.StatusCode != 401 {
+			t.Fatalf("%s open without login: %d", p, r.StatusCode)
+		}
+	}
+	if r, _ := http.Post(srv.URL+"/api/open", "application/json", strings.NewReader(`{"place":10,"door":20}`)); r.StatusCode == 200 || opened != 0 {
+		t.Fatal("door opened without login")
+	}
+
+	if r := post("/login", url.Values{"username": {"owner"}, "password": {"wrong"}}); r.StatusCode != 401 {
+		t.Fatalf("wrong password: %d", r.StatusCode)
+	}
+	if r := post("/login", url.Values{"username": {"owner"}, "password": {cfg.Password}}); !strings.Contains(body(r), "Вход в Дом.ру") {
+		t.Fatal("expected redirect to setup after login")
+	}
+	if !strings.Contains(body(post("/setup/phone", url.Values{"phone": {"8 900 123-45-67"}})), "ул. Тестовая") {
+		t.Fatal("accounts not listed")
+	}
+	if !strings.Contains(body(post("/setup/account", url.Values{"account": {"0"}})), "Код из SMS") {
+		t.Fatal("sms step missing")
+	}
+	home := body(post("/setup/sms", url.Values{"code": {"1234"}}))
+	if !strings.Contains(home, "Подъезд 1") || !strings.Contains(home, `data-camera="555"`) || !strings.Contains(home, "Двор") {
+		t.Fatalf("home page wrong:\n%s", home)
+	}
+	if refreshed != 1 {
+		t.Fatalf("expected one token refresh, got %d", refreshed)
+	}
+
+	r, _ := c.Get(srv.URL + "/api/snapshot?place=10&door=20&camera=555")
+	if r.StatusCode != 200 || r.Header.Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("snapshot %d", r.StatusCode)
+	}
+
+	// A cross-site POST is refused even with the cookie.
+	req, _ := http.NewRequest("POST", srv.URL+"/api/open", strings.NewReader(`{"place":10,"door":20}`))
+	req.Header.Set("Origin", "https://evil.example")
+	if r, _ := c.Do(req); r.StatusCode != 403 || opened != 0 {
+		t.Fatal("cross-origin open allowed")
+	}
+	req, _ = http.NewRequest("POST", srv.URL+"/api/open", strings.NewReader(`{"place":10,"door":20}`))
+	req.Header.Set("Origin", srv.URL)
+	if r, _ := c.Do(req); r.StatusCode != 200 || opened != 1 {
+		t.Fatalf("open failed: %d", r.StatusCode)
+	}
+
+	// Server "restart" with an empty store: the browser backup cookie restores the session.
+	app.store.mu.Lock()
+	app.store.creds, app.store.loaded = nil, false
+	app.store.mu.Unlock()
+	if !strings.Contains(body(mustGet(t, c, srv.URL+"/")), "Подъезд 1") {
+		t.Fatal("session not restored from backup")
+	}
+}
+
+func mustGet(t *testing.T, c *http.Client, u string) *http.Response {
+	r, err := c.Get(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
