@@ -1,0 +1,46 @@
+{{define "content"}}
+{{template "nav" .}}
+
+{{if .Error}}<div class="error">Не удалось загрузить камеры: {{.Error}}</div>{{end}}
+
+<section class="pk-summary">
+  <div class="pk-big"><span id="pk-free">—</span><small id="pk-free-label">свободных мест</small></div>
+  <div class="pk-side">
+    <div id="pk-status" class="pk-status">Готовлюсь…</div>
+    <div class="pk-buttons">
+      <button class="btn red small js-refresh"><svg><use href="#i-refresh"/></svg><span>Обновить</span></button>
+      <button class="btn small js-setup"><svg><use href="#i-sliders"/></svg><span>Зоны</span></button>
+    </div>
+  </div>
+</section>
+
+<section id="pk-zones" class="pk-grid"></section>
+
+<section id="pk-editor" class="pk-editor" hidden>
+  <div class="pk-editor-head">
+    <h2>Зоны парковки</h2>
+    <p class="muted">Выберите камеру, обведите на кадре участок, где паркуются машины, и укажите, сколько машин туда помещается. Можно сделать несколько зон на одной камере.</p>
+  </div>
+  <div class="pk-editor-row">
+    <label class="select"><select id="pk-cam"></select></label>
+    <button class="btn small js-reload-frame"><svg><use href="#i-refresh"/></svg><span>Кадр</span></button>
+  </div>
+  <div class="pk-canvas-wrap"><canvas id="pk-draw"></canvas><div id="pk-draw-hint" class="pk-draw-hint">Проведите пальцем или мышью, чтобы выделить зону</div></div>
+  <div class="pk-editor-row">
+    <label class="field compact"><svg><use href="#i-tag"/></svg><input id="pk-name" placeholder="Название зоны" maxlength="40"></label>
+    <label class="field compact narrow"><svg><use href="#i-car"/></svg><input id="pk-cap" type="number" min="1" max="200" placeholder="Мест"></label>
+    <button class="btn small js-add-zone"><svg><use href="#i-plus"/></svg><span>Добавить</span></button>
+  </div>
+  <ul id="pk-list" class="pk-list"></ul>
+  <div class="pk-editor-row end">
+    <button class="btn small flat js-close-editor">Отмена</button>
+    <button class="btn small red js-save-zones">Сохранить зоны</button>
+  </div>
+</section>
+
+<div id="toast" class="toast" hidden></div>
+<script type="application/json" id="boot">{{.Boot}}</script>
+<script src="{{asset "vendor/tf.min.js"}}"></script>
+<script src="{{asset "vendor/coco-ssd.min.js"}}"></script>
+<script src="{{asset "parking.js"}}"></script>
+{{end}}
