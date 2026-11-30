@@ -230,3 +230,31 @@ func TestSameOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildItems(t *testing.T) {
+	doors := []Door{{PlaceID: 1, ID: 2, Name: "Подъезд", CameraID: 10, AllowOpen: true}}
+	cams := []Camera{{ID: 11, Name: "A"}, {ID: 12, Name: "B"}, {ID: 13, Name: "C"}}
+	items := buildItems(doors, cams, Prefs{})
+	if !items[0].Main || items[0].Key != "d1-2" {
+		t.Fatalf("default main wrong: %+v", items[0])
+	}
+	p := Prefs{Order: []string{"c13", "d1-2", "c11"}, Hidden: []string{"c11", "d1-2"}, Names: map[string]string{"c13": "Двор"}, Main: "c12"}
+	items = buildItems(doors, cams, p)
+	got := []string{}
+	for _, it := range items {
+		got = append(got, it.Key)
+	}
+	if strings.Join(got, ",") != "c12,c13,d1-2,c11" {
+		t.Fatalf("order %v", got)
+	}
+	if items[1].Name != "Двор" || !items[3].Hidden || items[2].Hidden != true || items[0].Hidden {
+		t.Fatalf("names/hidden wrong: %+v", items)
+	}
+	bad := Prefs{Parking: []ParkingZone{{Cam: "c1", X: 0.9, Y: 0, W: 0.5, H: 0.5, Capacity: 3}}}
+	if bad.validate() == nil {
+		t.Fatal("zone outside frame accepted")
+	}
+	if v, ok := decodePrefsCookie(encodePrefsCookie(p)); !ok || v.Main != "c12" {
+		t.Fatal("prefs cookie roundtrip failed")
+	}
+}

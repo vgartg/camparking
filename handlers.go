@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -30,6 +32,7 @@ type App struct {
 	sessions *Sessions
 	limiter  *Limiter
 	store    *Store
+	prefs    *PrefsStore
 	domru    *Domru
 	pages    map[string]*template.Template
 
@@ -63,12 +66,13 @@ func newApp(cfg Config) (*App, error) {
 		sessions:  &Sessions{key: cfg.deriveKey("session"), secure: !cfg.InsecureDev},
 		limiter:   newLimiter(),
 		store:     store,
+		prefs:     &PrefsStore{store: store},
 		domru:     newDomru(cfg.DomruBaseURL, store),
 		pages:     map[string]*template.Template{},
 		snapCache: map[string]snapEntry{},
 	}
-	for _, p := range []string{"login", "setup", "home"} {
-		t, err := template.ParseFS(templateFS, "web/templates/layout.html", "web/templates/"+p+".html")
+	for _, p := range []string{"login", "setup", "home", "parking"} {
+		t, err := template.New("").Funcs(template.FuncMap{"asset": assetURL}).ParseFS(templateFS, "web/templates/layout.html", "web/templates/nav.html", "web/templates/"+p+".html")
 		if err != nil {
 			return nil, err
 		}
@@ -80,7 +84,19 @@ func newApp(cfg Config) (*App, error) {
 func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(staticFS, "web/static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(static))))
+	files := http.StripPrefix("/static/", http.FileServer(http.FS(static)))
+	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/static/models/") || strings.HasPrefix(r.URL.Path, "/static/vendor/") {
+			w.Header().Set("Cache-Control", "public, max-age=2592000, immutable")
+		} else {
+			if r.URL.Query().Get("v") != "" {
+				w.Header().Set("Cache-Control", "public, max-age=2592000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
+		}
+		files.ServeHTTP(w, r)
+	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /login", a.loginPage)
 	mux.HandleFunc("POST /login", a.loginSubmit)
@@ -97,6 +113,10 @@ func (a *App) routes() http.Handler {
 	mux.Handle("POST /api/open", a.auth(a.apiOpen))
 	mux.Handle("GET /api/stream/{camera}", a.auth(a.apiStream))
 	mux.Handle("GET /api/diag", a.auth(a.apiDiag))
+	mux.Handle("GET /api/diag/stream/{camera}", a.auth(a.apiDiagStream))
+	mux.Handle("GET /api/prefs", a.auth(a.apiPrefsGet))
+	mux.Handle("POST /api/prefs", a.auth(a.apiPrefsSave))
+	mux.Handle("GET /parking", a.auth(a.parkingPage))
 	return securityHeaders(mux)
 }
 
@@ -129,6 +149,7 @@ func (a *App) auth(next http.HandlerFunc) http.Handler {
 			return
 		}
 		a.restoreFromBackup(r)
+		a.restorePrefs(r)
 		w.Header().Set("Cache-Control", "no-store")
 		next(w, r)
 	})
@@ -246,7 +267,16 @@ func (a *App) home(w http.ResponseWriter, r *http.Request) {
 	if c := a.store.Get(r.Context()); c != nil {
 		a.setBackup(w, c)
 	}
-	data := map[string]any{"Doors": doors, "Cameras": cams}
+	prefs := a.prefs.Get(r.Context())
+	a.setPrefsCookie(w, prefs)
+	items := buildItems(doors, cams, prefs)
+	visible := 0
+	for _, it := range items {
+		if !it.Hidden {
+			visible++
+		}
+	}
+	data := map[string]any{"Items": items, "Visible": visible, "Nav": "home"}
 	if err != nil {
 		slog.Warn("devices", "err", err)
 		data["Error"] = err.Error()
@@ -399,9 +429,10 @@ func (a *App) apiSnapshot(w http.ResponseWriter, r *http.Request) {
 	a.snapMu.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	data, err := a.domru.Snapshot(ctx, place, door, cam)
+	hd := r.URL.Query().Get("hd") == "1"
+	data, err := a.domru.Snapshot(ctx, place, door, cam, hd)
 	if err != nil && cam != 0 && place != 0 && door != 0 {
-		data, err = a.domru.Snapshot(ctx, place, door, 0) // fall back to the door preview
+		data, err = a.domru.Snapshot(ctx, place, door, 0, hd) // fall back to the door preview
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
@@ -476,4 +507,86 @@ func (a *App) apiDiag(w http.ResponseWriter, r *http.Request) {
 		res["domru_api_error"] = err.Error()
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (a *App) apiDiagStream(w http.ResponseWriter, r *http.Request) {
+	cam, err := strconv.Atoi(r.PathValue("camera"))
+	if err != nil || cam <= 0 {
+		http.Error(w, "bad camera", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, a.domru.ProbeStream(ctx, cam, r.URL.Query().Get("hd") != "1"))
+}
+
+func (a *App) apiPrefsGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, a.prefs.Get(r.Context()))
+}
+
+func (a *App) apiPrefsSave(w http.ResponseWriter, r *http.Request) {
+	var p Prefs
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&p); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad json"})
+		return
+	}
+	if err := p.validate(); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	a.prefs.Set(r.Context(), p)
+	a.setPrefsCookie(w, p)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+type parkingCam struct {
+	Key    string `json:"key"`
+	Name   string `json:"name"`
+	Place  int    `json:"place,omitempty"`
+	Door   int    `json:"door,omitempty"`
+	Camera int    `json:"camera,omitempty"`
+	Hidden bool   `json:"hidden,omitempty"`
+}
+
+func (a *App) parkingPage(w http.ResponseWriter, r *http.Request) {
+	if a.store.Get(r.Context()) == nil {
+		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	doors, cams, err := a.domru.Devices(ctx)
+	data := map[string]any{"Nav": "parking"}
+	if err != nil {
+		data["Error"] = err.Error()
+	}
+	prefs := a.prefs.Get(r.Context())
+	var list []parkingCam
+	for _, it := range buildItems(doors, cams, prefs) {
+		list = append(list, parkingCam{Key: it.Key, Name: it.Name, Place: it.PlaceID, Door: it.DoorID, Camera: it.CameraID, Hidden: it.Hidden})
+	}
+	boot, _ := json.Marshal(map[string]any{"cams": list, "prefs": prefs})
+	data["Boot"] = template.JS(boot) // json.Marshal escapes <, > and &
+	a.render(w, "parking", data)
+}
+
+var (
+	assetMu   sync.Mutex
+	assetHash = map[string]string{}
+)
+
+// assetURL returns /static/<path>?v=<content hash> so long-cached files refresh after updates.
+func assetURL(path string) string {
+	assetMu.Lock()
+	defer assetMu.Unlock()
+	h, ok := assetHash[path]
+	if !ok {
+		data, err := staticFS.ReadFile("web/static/" + path)
+		if err == nil {
+			sum := sha256.Sum256(data)
+			h = hex.EncodeToString(sum[:4])
+		}
+		assetHash[path] = h
+	}
+	return "/static/" + path + "?v=" + h
 }

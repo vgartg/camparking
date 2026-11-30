@@ -406,10 +406,14 @@ func (d *Domru) Devices(ctx context.Context) ([]Door, []Camera, error) {
 
 // Snapshot returns a JPEG. With cameraID it grabs a frame from the stream,
 // otherwise it uses the door's own preview.
-func (d *Domru) Snapshot(ctx context.Context, placeID, doorID, cameraID int) ([]byte, error) {
-	path := fmt.Sprintf("/rest/v1/places/%d/accesscontrols/%d/snapshots?width=640&height=360", placeID, doorID)
+func (d *Domru) Snapshot(ctx context.Context, placeID, doorID, cameraID int, hd bool) ([]byte, error) {
+	w, h := 640, 360
+	if hd {
+		w, h = 1920, 1080
+	}
+	path := fmt.Sprintf("/rest/v1/places/%d/accesscontrols/%d/snapshots?width=%d&height=%d", placeID, doorID, w, h)
 	if cameraID > 0 {
-		path = fmt.Sprintf("/rest/v1/forpost/cameras/%d/snapshots?width=640&height=360", cameraID)
+		path = fmt.Sprintf("/rest/v1/forpost/cameras/%d/snapshots?width=%d&height=%d", cameraID, w, h)
 	}
 	resp, err := d.authed(ctx, d.http, http.MethodGet, path, nil)
 	if err != nil {
@@ -485,4 +489,60 @@ func (d *Domru) Ping(ctx context.Context) (int, time.Duration, error) {
 	}
 	resp.Body.Close()
 	return resp.StatusCode, time.Since(start), nil
+}
+
+// ProbeStream reports each step of opening a live stream, for diagnostics.
+func (d *Domru) ProbeStream(ctx context.Context, cameraID int, light bool) map[string]any {
+	res := map[string]any{"camera": cameraID, "light": light}
+	q := url.Values{"LightStream": {"0"}, "Format": {"H264"}}
+	if light {
+		q.Set("LightStream", "1")
+	}
+	var v struct {
+		Data struct {
+			URL       string `json:"URL"`
+			Error     string `json:"Error"`
+			ErrorCode string `json:"ErrorCode"`
+			Status    string `json:"Status"`
+		} `json:"data"`
+	}
+	start := time.Now()
+	if err := d.getJSON(ctx, fmt.Sprintf("/rest/v1/forpost/cameras/%d/video?%s", cameraID, q.Encode()), &v); err != nil {
+		res["video_api_error"] = err.Error()
+		return res
+	}
+	res["video_api_ms"] = time.Since(start).Milliseconds()
+	res["video_api_error_field"] = v.Data.Error
+	res["video_api_error_code"] = v.Data.ErrorCode
+	res["video_api_status"] = v.Data.Status
+	if v.Data.URL == "" {
+		return res
+	}
+	if u, err := url.Parse(v.Data.URL); err == nil {
+		res["stream_scheme"] = u.Scheme
+		res["stream_host"] = u.Host
+		res["stream_path_ext"] = u.Path[strings.LastIndex(u.Path, "/")+1:]
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.Data.URL, nil)
+	if err != nil {
+		res["stream_error"] = err.Error()
+		return res
+	}
+	start = time.Now()
+	resp, err := d.stream.Do(req)
+	if err != nil {
+		res["stream_error"] = err.Error()
+		return res
+	}
+	defer resp.Body.Close()
+	res["stream_status"] = resp.StatusCode
+	res["stream_content_type"] = resp.Header.Get("Content-Type")
+	buf := make([]byte, 64)
+	n, rerr := io.ReadAtLeast(resp.Body, buf, 16)
+	res["stream_ttfb_ms"] = time.Since(start).Milliseconds()
+	res["stream_first_bytes"] = fmt.Sprintf("%q", buf[:n])
+	if rerr != nil {
+		res["stream_read_error"] = rerr.Error()
+	}
+	return res
 }
