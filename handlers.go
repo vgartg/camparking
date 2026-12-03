@@ -33,6 +33,7 @@ type App struct {
 	limiter  *Limiter
 	store    *Store
 	prefs    *PrefsStore
+	parking  *ParkingHistory
 	domru    *Domru
 	pages    map[string]*template.Template
 
@@ -67,6 +68,7 @@ func newApp(cfg Config) (*App, error) {
 		limiter:   newLimiter(),
 		store:     store,
 		prefs:     &PrefsStore{store: store},
+		parking:   &ParkingHistory{store: store},
 		domru:     newDomru(cfg.DomruBaseURL, store),
 		pages:     map[string]*template.Template{},
 		snapCache: map[string]snapEntry{},
@@ -117,6 +119,9 @@ func (a *App) routes() http.Handler {
 	mux.Handle("GET /api/prefs", a.auth(a.apiPrefsGet))
 	mux.Handle("POST /api/prefs", a.auth(a.apiPrefsSave))
 	mux.Handle("GET /parking", a.auth(a.parkingPage))
+	mux.Handle("GET /api/parking/history", a.auth(a.apiParkingHistory))
+	mux.Handle("POST /api/parking/observe", a.auth(a.apiParkingObserve))
+	mux.Handle("POST /api/parking/reset", a.auth(a.apiParkingReset))
 	return securityHeaders(mux)
 }
 
@@ -468,7 +473,7 @@ func (a *App) apiStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad camera", http.StatusBadRequest)
 		return
 	}
-	body, err := a.domru.OpenStream(r.Context(), cam, r.URL.Query().Get("hd") != "1")
+	body, err := a.domru.OpenStream(r.Context(), cam, r.URL.Query().Get("light") == "1")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -517,7 +522,7 @@ func (a *App) apiDiagStream(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	writeJSON(w, http.StatusOK, a.domru.ProbeStream(ctx, cam, r.URL.Query().Get("hd") != "1"))
+	writeJSON(w, http.StatusOK, a.domru.ProbeStream(ctx, cam, r.URL.Query().Get("light") == "1"))
 }
 
 func (a *App) apiPrefsGet(w http.ResponseWriter, r *http.Request) {

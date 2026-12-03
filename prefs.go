@@ -17,25 +17,15 @@ import (
 )
 
 // Prefs are the owner's view settings: order, hidden cameras, custom names,
-// the main camera and parking zones. Not secret; kept in Redis and mirrored in
+// the main camera and parking cameras. Not secret; kept in Redis and mirrored in
 // a cookie so a restart of the free Key Value doesn't lose them.
 type Prefs struct {
-	Order   []string          `json:"o,omitempty"`
-	Hidden  []string          `json:"h,omitempty"`
-	Names   map[string]string `json:"n,omitempty"`
-	Main    string            `json:"m,omitempty"`
-	Parking []ParkingZone     `json:"p,omitempty"`
-}
-
-// ParkingZone is a rectangle on a camera frame (fractions 0..1) holding Capacity cars.
-type ParkingZone struct {
-	Cam      string  `json:"c"`
-	Name     string  `json:"n,omitempty"`
-	X        float64 `json:"x"`
-	Y        float64 `json:"y"`
-	W        float64 `json:"w"`
-	H        float64 `json:"h"`
-	Capacity int     `json:"k"`
+	Order  []string          `json:"o,omitempty"`
+	Hidden []string          `json:"h,omitempty"`
+	Names  map[string]string `json:"n,omitempty"`
+	Main   string            `json:"m,omitempty"`
+	// ParkingCams are the street cameras analysed on the parking tab.
+	ParkingCams []string `json:"pc,omitempty"`
 }
 
 const (
@@ -45,7 +35,7 @@ const (
 )
 
 func (p *Prefs) validate() error {
-	if len(p.Order) > 200 || len(p.Hidden) > 200 || len(p.Names) > 200 || len(p.Parking) > 40 {
+	if len(p.Order) > 200 || len(p.Hidden) > 200 || len(p.Names) > 200 || len(p.ParkingCams) > 40 {
 		return errors.New("слишком много элементов")
 	}
 	for k, v := range p.Names {
@@ -59,16 +49,9 @@ func (p *Prefs) validate() error {
 			p.Names[k] = v
 		}
 	}
-	for i := range p.Parking {
-		z := &p.Parking[i]
-		if z.X < 0 || z.Y < 0 || z.W <= 0.01 || z.H <= 0.01 || z.X+z.W > 1.0001 || z.Y+z.H > 1.0001 {
-			return fmt.Errorf("зона %d вне кадра", i+1)
-		}
-		if z.Capacity < 1 || z.Capacity > 200 {
-			return fmt.Errorf("зона %d: число мест 1–200", i+1)
-		}
-		if utf8.RuneCountInString(z.Name) > 40 || len(z.Cam) > 40 {
-			return errors.New("слишком длинное название зоны")
+	for _, k := range p.ParkingCams {
+		if len(k) > 40 {
+			return errors.New("слишком длинный ключ камеры")
 		}
 	}
 	return nil
@@ -108,7 +91,7 @@ func (s *PrefsStore) Get(ctx context.Context) Prefs {
 }
 
 func (p Prefs) isEmpty() bool {
-	return len(p.Order) == 0 && len(p.Hidden) == 0 && len(p.Names) == 0 && p.Main == "" && len(p.Parking) == 0
+	return len(p.Order) == 0 && len(p.Hidden) == 0 && len(p.Names) == 0 && p.Main == "" && len(p.ParkingCams) == 0
 }
 
 func (s *PrefsStore) empty(ctx context.Context) bool { return s.Get(ctx).isEmpty() }

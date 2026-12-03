@@ -1,51 +1,68 @@
 (function () {
   'use strict';
   var boot = JSON.parse(document.getElementById('boot').textContent);
-  var cams = boot.cams || [];
+  var cams = (boot.cams || []).filter(function (c) { return c.camera || c.door; });
   var prefs = boot.prefs || {};
-  var zones = (prefs.p || []).slice();
-  var VEHICLES = { car: 1, truck: 1, bus: 1, motorcycle: 1 };
-  var MIN_SCORE = 0.3;
+  var selected = (prefs.pc || []).slice();
+  var VEHICLES = { car: 1, truck: 1, bus: 1 };
+  var MIN_SCORE = 0.3, NEAR_H = 0.04, AUTO_MS = 120000;
 
   var $ = function (id) { return document.getElementById(id); };
-  var statusEl = $('pk-status'), freeEl = $('pk-free'), freeLabel = $('pk-free-label');
-  var zonesEl = $('pk-zones');
-
+  var statusEl = $('pk-status'), freeEl = $('pk-free'), freeLabel = $('pk-free-label'), grid = $('pk-grid');
   var toastEl = $('toast'), toastTimer;
   function toast(text, bad) {
     toastEl.textContent = text; toastEl.className = 'toast' + (bad ? ' bad' : ''); toastEl.hidden = false;
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { toastEl.hidden = true; }, 4000);
   }
   function camByKey(k) { for (var i = 0; i < cams.length; i++) if (cams[i].key === k) return cams[i]; return null; }
-  function snapURL(c, hd) {
-    var p = new URLSearchParams();
-    if (c.place) p.set('place', c.place);
-    if (c.door) p.set('door', c.door);
-    if (c.camera) p.set('camera', c.camera);
-    if (hd) p.set('hd', '1');
-    p.set('t', Date.now());
-    return '/api/snapshot?' + p.toString();
-  }
-  function loadImage(url) {
-    return new Promise(function (resolve, reject) {
-      var img = new Image();
-      img.onload = function () { resolve(img); };
-      img.onerror = function () { reject(new Error('кадр не загрузился')); };
-      img.src = url;
-    });
-  }
+  function hhmm(d) { return (d || new Date()).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); }
   function plural(n, a, b, c) {
     var m10 = n % 10, m100 = n % 100;
     if (m10 === 1 && m100 !== 11) return a;
     if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return b;
     return c;
   }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function snapURL(c) {
+    var p = new URLSearchParams();
+    if (c.place) p.set('place', c.place);
+    if (c.door) p.set('door', c.door);
+    if (c.camera) p.set('camera', c.camera);
+    p.set('hd', '1'); p.set('t', Date.now());
+    return '/api/snapshot?' + p.toString();
+  }
+  function loadImageOnce(url) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () { img.naturalWidth ? resolve(img) : reject(new Error('пустой кадр')); };
+      img.onerror = function () { reject(new Error('кадр не загрузился')); };
+      img.src = url;
+    });
+  }
+  function loadFrame(c, tries) {
+    return loadImageOnce(snapURL(c)).catch(function (e) {
+      if ((tries || 0) >= 2) throw e;
+      return sleep(1500).then(function () { return loadFrame(c, (tries || 0) + 1); });
+    });
+  }
 
-  // ---------- model ----------
+  // ---------- geometry (boxes are [x, y, w, h] in 0..1 frame units) ----------
+  function inter(a, b) {
+    var w = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]);
+    var h = Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]);
+    return w > 0 && h > 0 ? w * h : 0;
+  }
+  function area(a) { return a[2] * a[3]; }
+  function iou(a, b) { var i = inter(a, b); return i / (area(a) + area(b) - i); }
+  function overlapMin(a, b) { return inter(a, b) / Math.min(area(a), area(b)); }
+  // Ground footprint: the lower part of the car box, where it touches the asphalt.
+  function foot(b) { return [b[0], b[1] + b[3] * 0.6, b[2], b[3] * 0.4]; }
+
+  // ---------- detection ----------
   var modelPromise = null;
   function getModel() {
     if (!modelPromise) {
-      statusEl.textContent = 'Загружаю модель распознавания (≈18 МБ, только в первый раз)…';
+      statusEl.textContent = 'Загружаю нейросеть (≈18 МБ, только в первый раз)…';
       modelPromise = tf.ready().then(function () {
         return cocoSsd.load({ base: 'lite_mobilenet_v2', modelUrl: '/static/models/ssdlite/model.json' });
       }).catch(function (e) { modelPromise = null; throw e; });
@@ -53,249 +70,273 @@
     return modelPromise;
   }
 
-  function iou(a, b) {
-    var x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
-    var x2 = Math.min(a[0] + a[2], b[0] + b[2]), y2 = Math.min(a[1] + a[3], b[1] + b[3]);
-    var inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
-    return inter / (a[2] * a[3] + b[2] * b[3] - inter);
-  }
-
-  // Detect vehicles inside a zone: crop it from the HD frame, split long strips
-  // into tiles and upscale each, so small distant cars are big enough for the model.
-  function detectZone(model, img, z) {
-    var W = img.naturalWidth, H = img.naturalHeight;
-    var zx = z.x * W, zy = z.y * H, zw = z.w * W, zh = z.h * H;
-    var tilesX = Math.max(1, Math.round((zw / zh) / 1.5));
-    var tilesY = Math.max(1, Math.round((zh / zw) / 1.5));
-    var tw = zw / tilesX, th = zh / tilesY, ov = 0.2;
-    var jobs = [];
-    for (var ty = 0; ty < tilesY; ty++) {
-      for (var tx = 0; tx < tilesX; tx++) {
-        var sx = Math.max(zx, zx + tx * tw - tw * ov), sy = Math.max(zy, zy + ty * th - th * ov);
-        var ex = Math.min(zx + zw, zx + (tx + 1) * tw + tw * ov), ey = Math.min(zy + zh, zy + (ty + 1) * th + th * ov);
-        jobs.push([sx, sy, ex - sx, ey - sy]);
+  // The frame is checked twice: as 2 large tiles (whole near cars) and 4x2 small
+  // upscaled tiles (smaller cars further away). Results are merged afterwards.
+  function detectFrame(model, img) {
+    var W = img.naturalWidth, H = img.naturalHeight, top = H * 0.22;
+    var tiles = [];
+    [[2, 1], [4, 2]].forEach(function (g) {
+      var cols = g[0], rows = g[1], tw = W / cols, th = (H - top) / rows;
+      for (var r = 0; r < rows; r++) for (var k = 0; k < cols; k++) {
+        var sx = Math.max(0, k * tw - tw * 0.18), sy = Math.max(top, top + r * th - th * 0.18);
+        var ex = Math.min(W, (k + 1) * tw + tw * 0.18), ey = Math.min(H, top + (r + 1) * th + th * 0.18);
+        tiles.push([sx, sy, ex - sx, ey - sy]);
       }
-    }
-    var canvas = document.createElement('canvas');
-    var ctx = canvas.getContext('2d');
-    var boxes = [];
-    return jobs.reduce(function (p, t) {
+    });
+    var canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'), raw = [];
+    return tiles.reduce(function (p, t) {
       return p.then(function () {
-        var scale = 640 / Math.max(t[2], t[3]);
-        canvas.width = Math.round(t[2] * scale); canvas.height = Math.round(t[3] * scale);
+        var s = 640 / Math.max(t[2], t[3]);
+        canvas.width = Math.round(t[2] * s); canvas.height = Math.round(t[3] * s);
         ctx.drawImage(img, t[0], t[1], t[2], t[3], 0, 0, canvas.width, canvas.height);
-        return model.detect(canvas, 60, MIN_SCORE).then(function (preds) {
+        return model.detect(canvas, 100, MIN_SCORE).then(function (preds) {
           preds.forEach(function (pr) {
             if (!VEHICLES[pr.class]) return;
-            var b = [t[0] + pr.bbox[0] / scale, t[1] + pr.bbox[1] / scale, pr.bbox[2] / scale, pr.bbox[3] / scale];
-            var cx = b[0] + b[2] / 2, cy = b[1] + b[3] / 2;
-            if (cx < zx || cx > zx + zw || cy < zy || cy > zy + zh) return;
-            for (var i = 0; i < boxes.length; i++) {
-              if (iou(boxes[i].b, b) > 0.35) { if (pr.score > boxes[i].s) boxes[i] = { b: b, s: pr.score }; return; }
-            }
-            boxes.push({ b: b, s: pr.score });
+            var b = [(t[0] + pr.bbox[0] / s) / W, (t[1] + pr.bbox[1] / s) / H, pr.bbox[2] / s / W, pr.bbox[3] / s / H];
+            // drop boxes cut by an inner tile edge: the other pass sees that car whole
+            var eps = 3 / s;
+            var cutL = pr.bbox[0] < eps && t[0] > 0, cutR = pr.bbox[0] + pr.bbox[2] > canvas.width - eps && t[0] + t[2] < W - 1;
+            var cutT = pr.bbox[1] < eps && t[1] > top, cutB = pr.bbox[1] + pr.bbox[3] > canvas.height - eps && t[1] + t[3] < H - 1;
+            raw.push({ b: b, s: pr.score, cut: cutL || cutR || cutT || cutB });
           });
         });
       });
-    }, Promise.resolve()).then(function () { return boxes; });
+    }, Promise.resolve()).then(function () { return mergeBoxes(raw); });
   }
 
-  function drawResult(canvas, img, items) {
-    var W = img.naturalWidth, H = img.naturalHeight;
-    var maxW = 1280, s = Math.min(1, maxW / W);
-    canvas.width = Math.round(W * s); canvas.height = Math.round(H * s);
-    var ctx = canvas.getContext('2d');
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    var lw = Math.max(2, canvas.width / 400);
-    items.forEach(function (it) {
-      var z = it.zone;
-      ctx.fillStyle = 'rgba(255,70,70,0.10)';
-      ctx.fillRect(z.x * canvas.width, z.y * canvas.height, z.w * canvas.width, z.h * canvas.height);
-      ctx.setLineDash([lw * 4, lw * 3]); ctx.lineWidth = lw; ctx.strokeStyle = '#ff4646';
-      ctx.strokeRect(z.x * canvas.width, z.y * canvas.height, z.w * canvas.width, z.h * canvas.height);
-      ctx.setLineDash([]);
-      ctx.strokeStyle = '#ffffff';
-      (it.boxes || []).forEach(function (bx) {
-        ctx.strokeRect(bx.b[0] * s, bx.b[1] * s, bx.b[2] * s, bx.b[3] * s);
+  function mergeBoxes(raw) {
+    raw = raw.filter(function (r) { return r.b[2] < 0.5 && r.b[3] < 0.55 && r.b[3] >= NEAR_H; });
+    // a box swallowing two or more separate cars is a false union
+    raw = raw.filter(function (r) {
+      var inside = 0;
+      raw.forEach(function (o) {
+        if (o === r || area(o.b) > area(r.b) * 0.6) return;
+        var cx = o.b[0] + o.b[2] / 2, cy = o.b[1] + o.b[3] / 2;
+        if (cx > r.b[0] && cx < r.b[0] + r.b[2] && cy > r.b[1] && cy < r.b[1] + r.b[3]) inside++;
       });
+      return inside < 2;
+    });
+    raw.sort(function (a, b) { return (a.cut - b.cut) || (b.s - a.s); });
+    var out = [];
+    raw.forEach(function (r) {
+      for (var i = 0; i < out.length; i++) {
+        if (iou(out[i].b, r.b) > 0.4 || overlapMin(out[i].b, r.b) > 0.7) {
+          if (!out[i].cut && area(r.b) > area(out[i].b) && r.s > out[i].s * 0.6 && !r.cut) out[i] = r;
+          return;
+        }
+      }
+      if (!r.cut) out.push(r);
+    });
+    return out.map(function (r) { return r.b; });
+  }
+
+  // ---------- free places ----------
+  // Places learned from history: car footprints that repeat across observations
+  // and stayed for at least two observations in a row (so passing cars don't count).
+  function learnedSpots(obs) {
+    var clusters = [];
+    obs.forEach(function (o, oi) {
+      (o.b || []).forEach(function (b) {
+        var f = foot(b), best = null, bestI = 0.35;
+        clusters.forEach(function (c) {
+          var v = iou(c.f, f);
+          if (v > bestI) { bestI = v; best = c; }
+        });
+        if (!best) { best = { sum: [0, 0, 0, 0], n: 0, obs: {}, f: f, b: b }; clusters.push(best); }
+        for (var i = 0; i < 4; i++) best.sum[i] += b[i];
+        best.n++; best.obs[oi] = 1;
+        best.b = best.sum.map(function (v) { return v / best.n; });
+        best.f = foot(best.b);
+      });
+    });
+    var need = Math.max(2, Math.round(obs.length * 0.03));
+    return clusters.filter(function (c) {
+      var ids = Object.keys(c.obs).map(Number).sort(function (a, b) { return a - b; });
+      if (ids.length < need) return false;
+      for (var i = 1; i < ids.length; i++) {
+        if (ids[i] === ids[i - 1] + 1 && obs[ids[i]].t - obs[ids[i - 1]].t < 15 * 60) return true;
+      }
+      return false;
+    }).map(function (c) { return { b: c.b, weight: Object.keys(c.obs).length, src: 'learned' }; });
+  }
+
+  // Gaps inside rows of parked cars wide enough for another car.
+  function gapSpots(cars) {
+    var sorted = cars.slice().sort(function (a, b) { return a[0] - b[0]; });
+    var spots = [];
+    for (var i = 0; i < sorted.length; i++) {
+      var a = sorted[i];
+      // nearest neighbour to the right in the same row
+      var best = null;
+      for (var j = 0; j < sorted.length; j++) {
+        var b = sorted[j];
+        if (b === a || b[0] <= a[0] + a[2] * 0.5) continue;
+        var ab = a[1] + a[3], bb = b[1] + b[3], ratio = b[3] / a[3];
+        if (Math.abs(ab - bb) > 0.5 * Math.min(a[3], b[3]) || ratio < 0.6 || ratio > 1.67) continue;
+        if (!best || b[0] < best[0]) best = b;
+      }
+      if (!best) continue;
+      var gap = best[0] - (a[0] + a[2]), w = (a[2] + best[2]) / 2;
+      if (gap > w * 3.5) continue;
+      var n = Math.floor((gap + w * 0.1) / (w * 1.05));
+      for (var k = 0; k < n; k++) {
+        var t = (k + 0.5) / n, sw = Math.min(w, gap / n * 0.95);
+        var cx = a[0] + a[2] + gap * t;
+        var h = a[3] + (best[3] - a[3]) * t, bottom = (a[1] + a[3]) + ((best[1] + best[3]) - (a[1] + a[3])) * t;
+        spots.push({ b: [cx - sw / 2, bottom - h, sw, h], weight: 0, src: 'gap' });
+      }
+    }
+    return spots;
+  }
+
+  function freeSpots(cars, obs) {
+    var feet = cars.map(foot);
+    var cands = learnedSpots(obs).sort(function (a, b) { return b.weight - a.weight; }).concat(gapSpots(cars));
+    var out = [];
+    cands.forEach(function (s) {
+      var f = foot(s.b);
+      for (var i = 0; i < feet.length; i++) if (overlapMin(feet[i], f) > 0.3) return;
+      for (var j = 0; j < out.length; j++) if (overlapMin(foot(out[j].b), f) > 0.3) return;
+      out.push(s);
+    });
+    return out;
+  }
+
+  // ---------- drawing ----------
+  function draw(canvas, img, cars, spots) {
+    var W = img.naturalWidth, H = img.naturalHeight, s = Math.min(1, 1280 / W);
+    canvas.width = Math.round(W * s); canvas.height = Math.round(H * s);
+    var ctx = canvas.getContext('2d'), cw = canvas.width, ch = canvas.height;
+    ctx.drawImage(img, 0, 0, cw, ch);
+    var lw = Math.max(1.5, cw / 640);
+    ctx.lineWidth = lw; ctx.strokeStyle = 'rgba(255,255,255,.85)';
+    cars.forEach(function (b) { ctx.strokeRect(b[0] * cw, b[1] * ch, b[2] * cw, b[3] * ch); });
+    spots.forEach(function (sp, i) {
+      var f = foot(sp.b), x = f[0] * cw, y = sp.b[1] * ch + sp.b[3] * ch * 0.35, w = f[2] * cw, h = (f[1] + f[3]) * ch - y;
+      ctx.fillStyle = 'rgba(60,207,110,.42)'; ctx.fillRect(x, y, w, h);
+      ctx.lineWidth = lw * 1.5; ctx.strokeStyle = '#3ccf6e'; ctx.strokeRect(x, y, w, h);
+      var r = Math.max(9, Math.min(w, h) * 0.32);
+      ctx.fillStyle = '#3ccf6e'; ctx.beginPath(); ctx.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#0b2a14'; ctx.font = 'bold ' + Math.round(r * 1.2) + 'px Roboto, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(i + 1), x + w / 2, y + h / 2 + 1);
     });
   }
 
   // ---------- analysis ----------
-  var running = false;
+  var running = false, timer = null, cards = {};
+  function cardFor(c) {
+    if (cards[c.key]) return cards[c.key];
+    var el = document.createElement('article');
+    el.className = 'pk-card';
+    el.innerHTML = '<div class="pk-frame"><canvas></canvas><span class="badge">ожидание</span></div>' +
+      '<div class="pk-info"><h2></h2><div class="pk-count"><b>—</b><span></span></div><div class="pk-sub"></div></div>';
+    el.querySelector('h2').textContent = c.name;
+    grid.appendChild(el);
+    cards[c.key] = el;
+    return el;
+  }
+
   function analyze() {
     if (running) return;
-    if (!zones.length) {
-      freeEl.textContent = '—'; freeLabel.textContent = 'зоны не настроены';
-      statusEl.textContent = 'Нажмите «Зоны», чтобы отметить парковку на камерах.';
-      zonesEl.innerHTML = '';
+    clearTimeout(timer);
+    var list = selected.map(camByKey).filter(Boolean);
+    if (!list.length) {
+      freeEl.textContent = '—'; freeLabel.textContent = 'камеры не выбраны';
+      statusEl.textContent = 'Нажмите «Камеры» и отметьте уличные камеры, где видно парковку.';
+      grid.innerHTML = ''; cards = {};
       return;
     }
+    grid.innerHTML = ''; cards = {};
+    list.forEach(cardFor);
     running = true;
-    var byCam = {};
-    zones.forEach(function (z, i) { (byCam[z.c] = byCam[z.c] || []).push({ zone: z, idx: i }); });
-    var keys = Object.keys(byCam);
-    zonesEl.innerHTML = '';
-    var cardsByKey = {};
-    keys.forEach(function (k) {
-      var c = camByKey(k);
-      var el = document.createElement('article');
-      el.className = 'pk-card';
-      el.innerHTML = '<div class="pk-frame"><canvas></canvas><span class="badge">анализ…</span></div><div class="pk-info"><h2></h2><ul></ul></div>';
-      el.querySelector('h2').textContent = c ? c.name : 'Камера удалена';
-      zonesEl.appendChild(el);
-      cardsByKey[k] = el;
-    });
-    var totalFree = 0, totalCap = 0, failedZones = 0;
-    getModel().then(function (model) {
-      statusEl.textContent = 'Распознаю машины…';
-      return keys.reduce(function (p, k) {
-        return p.then(function () {
-          var c = camByKey(k), el = cardsByKey[k];
-          if (!c) { failedZones += byCam[k].length; el.querySelector('.badge').textContent = 'нет камеры'; return; }
-          return loadImage(snapURL(c, true)).then(function (img) {
-            var items = byCam[k];
-            return items.reduce(function (pp, it) {
-              return pp.then(function () { return detectZone(model, img, it.zone).then(function (b) { it.boxes = b; }); });
-            }, Promise.resolve()).then(function () {
-              drawResult(el.querySelector('canvas'), img, items);
-              el.querySelector('.badge').textContent = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-              var ul = el.querySelector('ul');
-              items.forEach(function (it) {
-                var cars = it.boxes.length, cap = it.zone.k, free = Math.max(0, cap - cars);
-                totalFree += free; totalCap += cap;
-                var li = document.createElement('li');
-                li.className = free > 0 ? 'free' : 'full';
-                li.innerHTML = '<b></b><span></span>';
-                li.querySelector('b').textContent = free > 0 ? 'Свободно ' + free : 'Мест нет';
-                li.querySelector('span').textContent = (it.zone.n || 'Зона') + ' · машин ' + cars + ' из ' + cap;
-                ul.appendChild(li);
+    var total = 0, failed = 0, history = {};
+    Promise.all([getModel(), fetch('/api/parking/history').then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; })])
+      .then(function (res) {
+        var model = res[0]; history = res[1] || {};
+        return list.reduce(function (p, c, idx) {
+          return p.then(function () {
+            var el = cardFor(c), badge = el.querySelector('.badge');
+            statusEl.textContent = 'Ищу машины: камера ' + (idx + 1) + ' из ' + list.length + '…';
+            badge.textContent = 'анализ…';
+            return loadFrame(c).then(function (img) {
+              return detectFrame(model, img).then(function (cars) {
+                var obs = (history[c.key] || []).slice();
+                obs.push({ t: Math.floor(Date.now() / 1000), b: cars });
+                var spots = freeSpots(cars, obs);
+                total += spots.length;
+                draw(el.querySelector('canvas'), img, cars, spots);
+                badge.textContent = hhmm();
+                var b = el.querySelector('.pk-count b');
+                b.textContent = spots.length; b.classList.toggle('zero', spots.length === 0);
+                el.querySelector('.pk-count span').textContent = spots.length ? plural(spots.length, 'свободное место', 'свободных места', 'свободных мест') : 'мест не видно';
+                el.querySelector('.pk-sub').textContent = 'машин рядом: ' + cars.length + ' · обучение: ' + obs.length + ' ' + plural(obs.length, 'снимок', 'снимка', 'снимков');
+                return fetch('/api/parking/observe', {
+                  method: 'POST', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ c: c.key, b: cars.map(function (x) { return x.map(function (v) { return Math.round(v * 1000) / 1000; }); }) })
+                }).catch(function () {});
               });
+            }).catch(function (e) {
+              failed++;
+              badge.textContent = 'ошибка';
+              el.querySelector('.pk-sub').textContent = 'Не удалось проверить: ' + e.message;
+              console.warn('[parking]', c.key, e);
             });
-          }).catch(function (e) {
-            failedZones += byCam[k].length;
-            el.querySelector('.badge').textContent = 'ошибка';
-            console.warn('[parking]', e);
           });
-        });
-      }, Promise.resolve());
-    }).then(function () {
-      freeEl.textContent = totalCap ? String(totalFree) : '—';
-      freeLabel.textContent = totalCap ? plural(totalFree, 'свободное место', 'свободных места', 'свободных мест') + ' из ' + totalCap : 'нет данных';
-      document.querySelector('.pk-big').classList.toggle('none', totalCap > 0 && totalFree === 0);
-      statusEl.textContent = 'Обновлено в ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) +
-        (failedZones ? ' · не удалось проверить зон: ' + failedZones : '') + ' · оценка примерная';
-    }).catch(function (e) {
-      statusEl.textContent = 'Не удалось запустить распознавание: ' + e.message;
-      console.error('[parking]', e);
-    }).finally(function () { running = false; });
+        }, Promise.resolve());
+      }).then(function () {
+        freeEl.textContent = String(total);
+        freeLabel.textContent = plural(total, 'свободное место', 'свободных места', 'свободных мест');
+        document.querySelector('.pk-big').classList.toggle('none', total === 0);
+        statusEl.textContent = 'Обновлено в ' + hhmm() + (failed ? ' · не удалось проверить камер: ' + failed : '') +
+          ' · обновится само через 2 мин. Оценка примерная, одно место может попасть на две камеры.';
+      }).catch(function (e) {
+        statusEl.textContent = 'Не удалось запустить распознавание: ' + e.message;
+        console.error('[parking]', e);
+      }).finally(function () {
+        running = false;
+        if (!document.hidden) timer = setTimeout(analyze, AUTO_MS);
+      });
   }
 
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { clearTimeout(timer); timer = null; }
+    else if (!running && !timer) analyze();
+  });
   document.querySelector('.js-refresh').addEventListener('click', analyze);
 
-  // ---------- zone editor ----------
-  var editor = $('pk-editor'), camSel = $('pk-cam'), drawCanvas = $('pk-draw'), hint = $('pk-draw-hint');
-  var draft = zones.slice(), frameImg = null, drag = null, current = null;
-
-  cams.forEach(function (c) {
-    if (!c.camera && !c.door) return;
-    var o = document.createElement('option');
-    o.value = c.key; o.textContent = c.name + (c.hidden ? ' (скрыта)' : '');
-    camSel.appendChild(o);
-  });
-
-  function renderList() {
-    var ul = $('pk-list'); ul.innerHTML = '';
-    draft.forEach(function (z, i) {
-      var c = camByKey(z.c);
-      var li = document.createElement('li');
-      li.innerHTML = '<span></span><button class="icon" title="Удалить"><svg><use href="#i-trash"/></svg></button>';
-      li.querySelector('span').textContent = (c ? c.name : '?') + ' — ' + (z.n || 'Зона') + ', мест: ' + z.k;
-      li.querySelector('button').addEventListener('click', function () { draft.splice(i, 1); renderList(); redraw(); });
-      ul.appendChild(li);
+  // ---------- camera picker ----------
+  var settings = $('pk-settings'), box = $('pk-cams');
+  function renderPicker() {
+    box.innerHTML = '';
+    cams.forEach(function (c) {
+      var l = document.createElement('label');
+      l.innerHTML = '<input type="checkbox"><span></span>';
+      l.querySelector('input').value = c.key;
+      l.querySelector('input').checked = selected.indexOf(c.key) >= 0;
+      l.querySelector('span').textContent = c.name;
+      box.appendChild(l);
     });
-    if (!draft.length) ul.innerHTML = '<li class="muted">Зон пока нет</li>';
   }
-  function redraw() {
-    if (!frameImg) return;
-    var ctx = drawCanvas.getContext('2d');
-    ctx.drawImage(frameImg, 0, 0, drawCanvas.width, drawCanvas.height);
-    var lw = Math.max(2, drawCanvas.width / 400);
-    ctx.lineWidth = lw;
-    draft.forEach(function (z) {
-      if (z.c !== camSel.value) return;
-      ctx.fillStyle = 'rgba(255,70,70,0.15)'; ctx.strokeStyle = '#ff4646';
-      ctx.fillRect(z.x * drawCanvas.width, z.y * drawCanvas.height, z.w * drawCanvas.width, z.h * drawCanvas.height);
-      ctx.strokeRect(z.x * drawCanvas.width, z.y * drawCanvas.height, z.w * drawCanvas.width, z.h * drawCanvas.height);
-      ctx.fillStyle = '#fff'; ctx.font = (14 * drawCanvas.width / 800) + 'px Roboto, sans-serif';
-      ctx.fillText((z.n || 'Зона') + ' · ' + z.k, z.x * drawCanvas.width + 6, z.y * drawCanvas.height + 18 * drawCanvas.width / 800);
-    });
-    if (current) {
-      ctx.setLineDash([lw * 3, lw * 2]); ctx.strokeStyle = '#fff';
-      ctx.strokeRect(current.x * drawCanvas.width, current.y * drawCanvas.height, current.w * drawCanvas.width, current.h * drawCanvas.height);
-      ctx.setLineDash([]);
-    }
-  }
-  function loadFrame() {
-    var c = camByKey(camSel.value);
-    if (!c) return;
-    hint.textContent = 'Загружаю кадр…'; hint.hidden = false;
-    loadImage(snapURL(c, true)).then(function (img) {
-      frameImg = img;
-      drawCanvas.width = Math.min(1280, img.naturalWidth);
-      drawCanvas.height = Math.round(drawCanvas.width * img.naturalHeight / img.naturalWidth);
-      current = null; redraw();
-      hint.textContent = 'Проведите пальцем или мышью, чтобы выделить зону';
-    }).catch(function () { hint.textContent = 'Кадр не загрузился'; });
-  }
-  function pos(e) {
-    var r = drawCanvas.getBoundingClientRect();
-    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
-  }
-  drawCanvas.addEventListener('pointerdown', function (e) {
-    if (!frameImg) return;
-    e.preventDefault(); drawCanvas.setPointerCapture(e.pointerId);
-    drag = pos(e); current = { x: drag.x, y: drag.y, w: 0, h: 0 }; hint.hidden = true;
-  });
-  drawCanvas.addEventListener('pointermove', function (e) {
-    if (!drag) return;
-    var p = pos(e);
-    current = { x: Math.min(drag.x, p.x), y: Math.min(drag.y, p.y), w: Math.abs(p.x - drag.x), h: Math.abs(p.y - drag.y) };
-    redraw();
-  });
-  drawCanvas.addEventListener('pointerup', function () {
-    drag = null;
-    if (current && (current.w < 0.02 || current.h < 0.02)) current = null;
-    redraw();
-    if (current) $('pk-cap').focus();
-  });
-  camSel.addEventListener('change', loadFrame);
-  document.querySelector('.js-reload-frame').addEventListener('click', loadFrame);
-  document.querySelector('.js-add-zone').addEventListener('click', function () {
-    var cap = parseInt($('pk-cap').value, 10);
-    if (!current) { toast('Сначала выделите зону на кадре', true); return; }
-    if (!(cap >= 1 && cap <= 200)) { toast('Укажите, сколько машин помещается (1–200)', true); return; }
-    var r = function (v) { return Math.round(v * 10000) / 10000; };
-    draft.push({ c: camSel.value, n: $('pk-name').value.trim(), x: r(current.x), y: r(current.y), w: r(current.w), h: r(current.h), k: cap });
-    current = null; $('pk-name').value = ''; $('pk-cap').value = '';
-    renderList(); redraw();
-  });
   document.querySelector('.js-setup').addEventListener('click', function () {
-    draft = zones.slice(); editor.hidden = false; renderList();
-    if (draft.length) camSel.value = draft[0].c;
-    loadFrame();
-    editor.scrollIntoView({ behavior: 'smooth' });
+    renderPicker(); settings.hidden = !settings.hidden;
   });
-  document.querySelector('.js-close-editor').addEventListener('click', function () { editor.hidden = true; });
-  document.querySelector('.js-save-zones').addEventListener('click', function () {
+  document.querySelector('.js-close').addEventListener('click', function () { settings.hidden = true; });
+  document.querySelector('.js-reset').addEventListener('click', function () {
+    fetch('/api/parking/reset', { method: 'POST' }).then(function (r) {
+      toast(r.ok ? 'Обучение сброшено' : 'Не получилось', !r.ok);
+    });
+  });
+  document.querySelector('.js-save').addEventListener('click', function () {
+    var pick = [].slice.call(box.querySelectorAll('input:checked')).map(function (i) { return i.value; });
     fetch('/api/prefs').then(function (r) { return r.json(); }).then(function (p) {
-      p.p = draft;
+      p.pc = pick; delete p.p;
       return fetch('/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) });
     }).then(function (r) {
       if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || 'ошибка'); });
-      zones = draft.slice(); editor.hidden = true; toast('Зоны сохранены'); analyze();
+      selected = pick; settings.hidden = true; toast('Сохранено'); analyze();
     }).catch(function (e) { toast('Не сохранилось: ' + e.message, true); });
   });
 
+  if (!selected.length) { renderPicker(); settings.hidden = false; }
   analyze();
 })();

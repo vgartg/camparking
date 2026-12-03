@@ -202,3 +202,15 @@ svg.inline { width: 13px; height: 13px; fill: var(--muted); vertical-align: -2px
 .pk-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .pk-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; background: var(--field); border-radius: 6px; font-size: 13px; }
 .pk-list .icon { background: transparent; width: 30px; height: 30px; }
+.pk-legend { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.pk-legend i { width: 14px; height: 10px; border-radius: 2px; display: inline-block; }
+.pk-legend i + * , .pk-legend .lg-car { margin-left: 8px; }
+.lg-free { background: rgba(60,207,110,.55); border: 1px solid var(--ok); }
+.lg-car { border: 1px solid #fff; }
+.pk-cams { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.pk-cams label { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--field); border-radius: 6px; cursor: pointer; font-size: 14px; }
+.pk-cams input { accent-color: var(--red); width: 16px; height: 16px; }
+.pk-info .pk-count { display: flex; align-items: baseline; gap: 10px; }
+.pk-info .pk-count b { font-size: 26px; color: var(--ok); }
+.pk-info .pk-count b.zero { color: var(--red); }
+.pk-info .pk-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }

@@ -250,9 +250,9 @@ func TestBuildItems(t *testing.T) {
 	if items[1].Name != "Двор" || !items[3].Hidden || items[2].Hidden != true || items[0].Hidden {
 		t.Fatalf("names/hidden wrong: %+v", items)
 	}
-	bad := Prefs{Parking: []ParkingZone{{Cam: "c1", X: 0.9, Y: 0, W: 0.5, H: 0.5, Capacity: 3}}}
+	bad := Prefs{ParkingCams: []string{strings.Repeat("x", 41)}}
 	if bad.validate() == nil {
-		t.Fatal("zone outside frame accepted")
+		t.Fatal("long parking camera key accepted")
 	}
 	if v, ok := decodePrefsCookie(encodePrefsCookie(p)); !ok || v.Main != "c12" {
 		t.Fatal("prefs cookie roundtrip failed")
