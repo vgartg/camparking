@@ -101,21 +101,26 @@
           });
         });
       });
-    }, Promise.resolve()).then(function () { return mergeBoxes(raw); });
+    }, Promise.resolve()).then(function () { return mergeBoxes(raw, W / H); });
   }
 
-  function mergeBoxes(raw) {
-    raw = raw.filter(function (r) { return r.b[2] < 0.5 && r.b[3] < 0.55 && r.b[3] >= NEAR_H; });
-    // a box swallowing two or more separate cars is a false union
+  function mergeBoxes(raw, aspect) {
+    // real cars are at most ~3x wider than tall; wider boxes are several cars merged
+    raw = raw.filter(function (r) { return r.b[2] < 0.5 && r.b[3] < 0.55 && (r.b[2] * aspect) / r.b[3] <= 3.3; });
+    // a box swallowing two or more separate whole cars side by side is a false union
     raw = raw.filter(function (r) {
-      var inside = 0;
-      raw.forEach(function (o) {
-        if (o === r || area(o.b) > area(r.b) * 0.6) return;
-        var cx = o.b[0] + o.b[2] / 2, cy = o.b[1] + o.b[3] / 2;
-        if (cx > r.b[0] && cx < r.b[0] + r.b[2] && cy > r.b[1] && cy < r.b[1] + r.b[3]) inside++;
+      var inner = raw.filter(function (o) {
+        if (o === r || o.cut) return false;
+        var ra = area(o.b) / area(r.b);
+        return ra > 0.08 && ra < 0.6 && overlapMin(o.b, r.b) > 0.85;
       });
-      return inside < 2;
+      for (var i = 0; i < inner.length; i++) for (var j = i + 1; j < inner.length; j++) {
+        var a = inner[i].b, b = inner[j].b;
+        if (iou(a, b) < 0.15 && Math.abs((a[0] + a[2] / 2) - (b[0] + b[2] / 2)) > r.b[2] * 0.35) return false;
+      }
+      return true;
     });
+    raw = raw.filter(function (r) { return r.b[3] >= NEAR_H; });
     raw.sort(function (a, b) { return (a.cut - b.cut) || (b.s - a.s); });
     var out = [];
     raw.forEach(function (r) {
