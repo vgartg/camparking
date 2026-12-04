@@ -36,7 +36,7 @@
     var liveBtn = card.querySelector('.js-live');
     var openBtn = card.querySelector('.js-open');
     var cam = card.dataset.camera !== '0' ? card.dataset.camera : '';
-    var player = null, liveTimer = null, failTimer = null, snapTimer = null, retryTimer = null, retryDelay = 4000, gotFrames = false;
+    var player = null, liveTimer = null, failTimer = null, snapTimer = null, retryTimer = null, retryDelay = 2000, gotFrames = false;
 
     // ---------- snapshots ----------
     function nextSnap(delay) { clearTimeout(snapTimer); snapTimer = setTimeout(loadSnap, delay); }
@@ -69,8 +69,9 @@
     }
     function failed(auto) {
       stopLive();
-      if (auto) scheduleRetry();
-      else explainStream(cam).then(function (msg) { toast(msg, true, 8000); });
+      if (auto || !card._retried) { card._retried = !auto; scheduleRetry(true); return; }
+      card._retried = false;
+      explainStream(cam).then(function (msg) { toast(msg, true, 8000); });
     }
     function startLive(auto) {
       if (!cam || player) return;
@@ -94,13 +95,23 @@
         stopLive();
         if (auto) toast('Видео на паузе, чтобы не тратить трафик. Нажмите «Видео».');
       }, auto ? MAIN_IDLE : LIVE_LIMIT);
-      failTimer = setTimeout(function () { if (player && !gotFrames) failed(auto); }, 15000);
+      failTimer = setTimeout(function () { if (player && !gotFrames) failed(auto); }, 30000);
+      // watchdog: the stream can silently stall; reconnect if the picture freezes
+      var lastT = -1, still = 0;
+      clearInterval(card._wd);
+      card._wd = setInterval(function () {
+        if (!player) { clearInterval(card._wd); return; }
+        if (!gotFrames) return;
+        if (video.currentTime === lastT) { if (++still >= 3) { clearInterval(card._wd); failed(true); } }
+        else { still = 0; lastT = video.currentTime; }
+      }, 4000);
     }
-    video.addEventListener('playing', function () { gotFrames = true; retryDelay = 4000; badge.textContent = 'live'; });
-    function scheduleRetry() {
+    video.addEventListener('playing', function () { gotFrames = true; retryDelay = 2000; card._retried = false; badge.textContent = 'live'; });
+    function scheduleRetry(manual) {
       if (document.hidden || editing) return;
       clearTimeout(retryTimer);
-      retryTimer = setTimeout(function () { startLive(true); }, retryDelay);
+      var isMain = card.classList.contains('main');
+      retryTimer = setTimeout(function () { startLive(isMain || !manual ? true : false); }, retryDelay);
       retryDelay = Math.min(retryDelay * 2, 60000);
     }
     if (liveBtn) liveBtn.addEventListener('click', function () { player ? stopLive() : startLive(false); });

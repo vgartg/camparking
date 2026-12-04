@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -102,10 +104,21 @@ type Domru struct {
 
 func newDomru(base string, store *Store) *Domru {
 	return &Domru{
-		base:   base,
-		http:   &http.Client{Timeout: 20 * time.Second},
-		stream: &http.Client{}, // no timeout: a live stream is read as long as someone watches
-		store:  store,
+		base: base,
+		http: &http.Client{Timeout: 20 * time.Second},
+		// No overall timeout: a live stream is read as long as someone watches.
+		// Short connect/header timeouts: the video servers sometimes drop the
+		// first connection attempt, and a quick retry is better than a 30s hang.
+		stream: &http.Client{Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   5 * time.Second,
+			ResponseHeaderTimeout: 8 * time.Second,
+			ForceAttemptHTTP2:     false,
+			MaxIdleConns:          4,
+			IdleConnTimeout:       30 * time.Second,
+		}},
+		store: store,
 	}
 }
 
@@ -443,8 +456,32 @@ func (d *Domru) OpenDoor(ctx context.Context, placeID, doorID int) error {
 	return readResponse(resp, nil)
 }
 
-// OpenStream returns the live FLV stream (H.264 + MP3) of a camera.
+// OpenStream returns the live FLV stream (H.264 + MP3) of a camera. The video
+// server is flaky from abroad, so a few attempts are made, each with a fresh URL.
 func (d *Domru) OpenStream(ctx context.Context, cameraID int, light bool) (io.ReadCloser, error) {
+	var lastErr error
+	for attempt := 0; attempt < 4; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(attempt) * 400 * time.Millisecond):
+			}
+		}
+		body, err := d.openStreamOnce(ctx, cameraID, light)
+		if err == nil {
+			return body, nil
+		}
+		lastErr = err
+		slog.Warn("stream attempt failed", "camera", cameraID, "attempt", attempt+1, "err", err)
+		if errors.Is(err, ErrNotLoggedIn) || ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, lastErr
+}
+
+func (d *Domru) openStreamOnce(ctx context.Context, cameraID int, light bool) (io.ReadCloser, error) {
 	q := url.Values{"LightStream": {"0"}, "Format": {"H264"}}
 	if light {
 		q.Set("LightStream", "1")
@@ -467,7 +504,7 @@ func (d *Domru) OpenStream(ctx context.Context, cameraID int, light bool) (io.Re
 	}
 	resp, err := d.stream.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("видеосервер Дом.ру не ответил")
 	}
 	if resp.StatusCode != 200 {
 		resp.Body.Close()
