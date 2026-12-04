@@ -83,7 +83,7 @@
         tiles.push([sx, sy, ex - sx, ey - sy]);
       }
     });
-    var canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'), raw = [];
+    var canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'), raw = [], people = [];
     return tiles.reduce(function (p, t) {
       return p.then(function () {
         var s = 640 / Math.max(t[2], t[3]);
@@ -91,6 +91,8 @@
         ctx.drawImage(img, t[0], t[1], t[2], t[3], 0, 0, canvas.width, canvas.height);
         return model.detect(canvas, 100, MIN_SCORE).then(function (preds) {
           preds.forEach(function (pr) {
+            var b0 = [(t[0] + pr.bbox[0] / s) / W, (t[1] + pr.bbox[1] / s) / H, pr.bbox[2] / s / W, pr.bbox[3] / s / H];
+            if (pr.class === 'person') { people.push(b0); return; }
             if (!VEHICLES[pr.class]) return;
             var b = [(t[0] + pr.bbox[0] / s) / W, (t[1] + pr.bbox[1] / s) / H, pr.bbox[2] / s / W, pr.bbox[3] / s / H];
             // drop boxes cut by an inner tile edge: the other pass sees that car whole
@@ -101,7 +103,7 @@
           });
         });
       });
-    }, Promise.resolve()).then(function () { return mergeBoxes(raw, W / H); });
+    }, Promise.resolve()).then(function () { var cars = mergeBoxes(raw, W / H); cars.people = people; return cars; });
   }
 
   function mergeBoxes(raw, aspect) {
@@ -112,13 +114,25 @@
       var inner = raw.filter(function (o) {
         if (o === r || o.cut) return false;
         var ra = area(o.b) / area(r.b);
-        return ra > 0.08 && ra < 0.6 && overlapMin(o.b, r.b) > 0.85;
+        return ra > 0.004 && ra < 0.6 && overlapMin(o.b, r.b) > 0.85;
       });
       for (var i = 0; i < inner.length; i++) for (var j = i + 1; j < inner.length; j++) {
         var a = inner[i].b, b = inner[j].b;
         if (iou(a, b) < 0.15 && Math.abs((a[0] + a[2] / 2) - (b[0] + b[2] / 2)) > r.b[2] * 0.35) return false;
       }
       return true;
+    });
+    // perspective check: a box much taller than other cars standing at the same
+    // depth (same bottom line) is a merge of several distant cars
+    var solid = raw.filter(function (r) { return !r.cut; });
+    raw = raw.filter(function (r) {
+      var bottom = r.b[1] + r.b[3], hs = [];
+      solid.forEach(function (o) {
+        if (o !== r && Math.abs(o.b[1] + o.b[3] - bottom) < 0.04 && overlapMin(o.b, r.b) < 0.5) hs.push(o.b[3]);
+      });
+      if (hs.length < 2) return true;
+      hs.sort(function (a, b) { return a - b; });
+      return r.b[3] <= hs[hs.length >> 1] * 2.2;
     });
     raw = raw.filter(function (r) { return r.b[3] >= NEAR_H; });
     raw.sort(function (a, b) { return (a.cut - b.cut) || (b.s - a.s); });
@@ -195,12 +209,23 @@
   }
 
   function freeSpots(cars, obs) {
-    var feet = cars.map(foot);
-    var cands = learnedSpots(obs).sort(function (a, b) { return b.weight - a.weight; }).concat(gapSpots(cars));
+    var feet = cars.map(foot), people = cars.people || [];
+    // learned places must look like a car at that depth compared with today's cars
+    var learned = learnedSpots(obs).filter(function (sp) {
+      var bottom = sp.b[1] + sp.b[3], hs = [];
+      cars.forEach(function (c) { if (Math.abs(c[1] + c[3] - bottom) < 0.06) hs.push(c[3]); });
+      if (!hs.length) return true;
+      hs.sort(function (a, b) { return a - b; });
+      var m = hs[hs.length >> 1];
+      return sp.b[3] <= m * 1.8 && sp.b[3] >= m * 0.45;
+    });
+    var cands = learned.sort(function (a, b) { return b.weight - a.weight; }).concat(gapSpots(cars));
     var out = [];
     cands.forEach(function (s) {
       var f = foot(s.b);
       for (var i = 0; i < feet.length; i++) if (overlapMin(feet[i], f) > 0.3) return;
+      // someone standing in front of the camera hides the place: can't tell, skip
+      for (var p = 0; p < people.length; p++) if (inter(people[p], s.b) > area(s.b) * 0.15) return;
       for (var j = 0; j < out.length; j++) if (overlapMin(foot(out[j].b), f) > 0.3) return;
       out.push(s);
     });
