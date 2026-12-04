@@ -111,7 +111,7 @@ func newDomru(base string, store *Store) *Domru {
 		// first connection attempt, and a quick retry is better than a 30s hang.
 		stream: &http.Client{Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			DialContext:           (&net.Dialer{Timeout: 6 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   5 * time.Second,
 			ResponseHeaderTimeout: 8 * time.Second,
 			ForceAttemptHTTP2:     false,
@@ -456,29 +456,74 @@ func (d *Domru) OpenDoor(ctx context.Context, placeID, doorID int) error {
 	return readResponse(resp, nil)
 }
 
-// OpenStream returns the live FLV stream (H.264 + MP3) of a camera. The video
-// server is flaky from abroad, so a few attempts are made, each with a fresh URL.
+// OpenStream returns the live FLV stream (H.264 + MP3) of a camera. Connecting
+// to the video server from abroad often hangs, so attempts are hedged: a new one
+// starts every 2.5s while none has answered, and the first success wins.
 func (d *Domru) OpenStream(ctx context.Context, cameraID int, light bool) (io.ReadCloser, error) {
+	const attempts = 5
+	ctx, cancel := context.WithCancel(ctx)
+	type result struct {
+		body io.ReadCloser
+		err  error
+	}
+	results := make(chan result, attempts)
+	started, finished := 0, 0
+	start := func() {
+		started++
+		go func() {
+			body, err := d.openStreamOnce(ctx, cameraID, light)
+			results <- result{body, err}
+		}()
+	}
+	start()
+	ticker := time.NewTicker(2500 * time.Millisecond)
+	defer ticker.Stop()
 	var lastErr error
-	for attempt := 0; attempt < 4; attempt++ {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(time.Duration(attempt) * 400 * time.Millisecond):
+	for {
+		select {
+		case <-ctx.Done():
+			cancel()
+			return nil, ctx.Err()
+		case <-ticker.C:
+			if started < attempts {
+				start()
+			}
+		case r := <-results:
+			finished++
+			if r.err == nil {
+				// close late winners in the background; keep ctx alive for this body
+				go func(left int) {
+					for i := 0; i < left; i++ {
+						if x := <-results; x.body != nil {
+							x.body.Close()
+						}
+					}
+				}(started - finished)
+				return &cancelOnClose{ReadCloser: r.body, cancel: cancel}, nil
+			}
+			lastErr = r.err
+			slog.Warn("stream attempt failed", "camera", cameraID, "err", r.err)
+			if errors.Is(r.err, ErrNotLoggedIn) || (finished == started && started == attempts) {
+				cancel()
+				return nil, lastErr
+			}
+			if finished == started && started < attempts {
+				start()
 			}
 		}
-		body, err := d.openStreamOnce(ctx, cameraID, light)
-		if err == nil {
-			return body, nil
-		}
-		lastErr = err
-		slog.Warn("stream attempt failed", "camera", cameraID, "attempt", attempt+1, "err", err)
-		if errors.Is(err, ErrNotLoggedIn) || ctx.Err() != nil {
-			break
-		}
 	}
-	return nil, lastErr
+}
+
+// cancelOnClose ends the hedged attempts' context once the stream is closed.
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnClose) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
 }
 
 func (d *Domru) openStreamOnce(ctx context.Context, cameraID int, light bool) (io.ReadCloser, error) {

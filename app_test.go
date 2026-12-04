@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -256,5 +260,39 @@ func TestBuildItems(t *testing.T) {
 	}
 	if v, ok := decodePrefsCookie(encodePrefsCookie(p)); !ok || v.Main != "c12" {
 		t.Fatal("prefs cookie roundtrip failed")
+	}
+}
+
+func TestOpenStreamHedged(t *testing.T) {
+	var calls int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/video"):
+			fmt.Fprintf(w, `{"data":{"URL":"%s/flv"}}`, srv.URL)
+		case r.URL.Path == "/flv":
+			if atomic.AddInt32(&calls, 1) == 1 {
+				<-r.Context().Done() // first attempt hangs
+				return
+			}
+			w.Write([]byte("FLV-ok"))
+		}
+	}))
+	defer srv.Close()
+	crypt := newCrypter(bytes.Repeat([]byte{1}, 32))
+	store, _ := newStore("", crypt)
+	store.Set(context.Background(), &Creds{AccessToken: "a", RefreshToken: "r", OperatorID: 1})
+	d := newDomru(srv.URL, store)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	startAt := time.Now()
+	body, err := d.OpenStream(ctx, 5, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(body)
+	body.Close()
+	if string(b) != "FLV-ok" || time.Since(startAt) > 5*time.Second {
+		t.Fatalf("got %q after %v", b, time.Since(startAt))
 	}
 }
