@@ -217,3 +217,19 @@ svg.inline { width: 13px; height: 13px; fill: var(--muted); vertical-align: -2px
 .lg-lane { border-top: 2px dashed #ffd84a; height: 0 !important; margin-left: 8px; }
 .pk-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
 .pk-check input { accent-color: var(--red); width: 16px; height: 16px; }
+
+/* ---------- brand & footer ---------- */
+a.brand { color: var(--text); text-decoration: none; }
+.brand .logo { width: 26px; height: 26px; display: block; filter: drop-shadow(0 0 6px rgba(255,70,70,.35)); }
+.foot { max-width: 1080px; margin: 40px auto 0; padding: 22px 20px 34px; border-top: 1px solid rgba(255,255,255,.06);
+  display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; }
+.foot-links { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.contact-link { display: inline-flex; align-items: center; gap: 9px; height: 38px; padding: 0 16px; border-radius: 999px;
+  background: var(--card); color: var(--text); font-weight: 600; text-decoration: none; border: 1px solid rgba(255,255,255,.06);
+  transition: background .2s, border-color .2s, transform .2s; }
+.contact-link svg { width: 18px; height: 18px; fill: currentColor; transition: transform .3s; }
+.contact-link:hover { border-color: rgba(255,70,70,.55); background: #321f20; }
+.contact-link:hover svg { transform: scale(1.15) rotate(-8deg); color: var(--red); }
+.foot-by a { color: var(--text); font-weight: 600; text-decoration: none; border-bottom: 1px solid var(--red); padding-bottom: 1px; }
+.foot-by a:hover { color: var(--red); }
+@media (max-width: 560px) { .foot { justify-content: center; text-align: center; } }
