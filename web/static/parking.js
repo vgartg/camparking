@@ -201,10 +201,20 @@
       else others.push(c);
     });
     // calibrate the car size of this lane from cars standing on it right now
-    var scale = 1;
+    var scale = 1, needAbs = 0;
+    var ratios = attached.map(function (c) { return c[2] / laneLen(l, Math.min(x1, Math.max(x0, c[0] + c[2] / 2))); });
     if (l.k === 'p') {
-      var ratios = attached.map(function (c) { return c[2] / laneLen(l, Math.min(x1, Math.max(x0, c[0] + c[2] / 2))); });
-      if (ratios.length >= 2) scale = Math.min(1.3, Math.max(0.8, median(ratios)));
+      if (ratios.length >= 2) scale = Math.min(1.15, Math.max(0.7, median(ratios)));
+    } else if (ratios.length >= 2) {
+      // cars facing the camera stand at an angle: their boxes overlap their
+      // neighbours', so a free place needs less than one full box width
+      scale = Math.min(1.3, Math.max(0.7, median(ratios)));
+      var byX = attached.slice().sort(function (a, b) { return a[0] - b[0]; }), ov = [];
+      for (var q = 1; q < byX.length; q++) {
+        var prev = byX[q - 1], cur = byX[q], d = prev[0] + prev[2] - cur[0];
+        if (d > -prev[2] * 0.5) ov.push(Math.max(0, d) / Math.min(prev[2], cur[2]));
+      }
+      needAbs = ov.length ? Math.min(0.3, median(ov)) : 0;
     }
     var occluders = others.concat(people);
     var state = new Array(SAMPLES + 1);
@@ -222,7 +232,7 @@
       state[i] = st;
     }
     var spots = [], hidden = [];
-    var need = l.k === 'p' ? 1.12 : 1.05;
+    var need = l.k === 'p' ? 1.05 : Math.max(0.72, 1.0 - needAbs);
     var run = -1;
     for (var j = 0; j <= SAMPLES + 1; j++) {
       var free = j <= SAMPLES && state[j] === 0;
