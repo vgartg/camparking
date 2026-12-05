@@ -229,11 +229,22 @@
       if (free && run < 0) run = j;
       if (!free && run >= 0) {
         var a0 = x0 + (x1 - x0) * run / SAMPLES, a1 = x0 + (x1 - x0) * (j - 1) / SAMPLES;
-        var len = laneLen(l, (a0 + a1) / 2, scale), n = Math.floor((a1 - a0) / (len * need));
-        for (var k = 0; k < n; k++) {
-          var cx = a0 + (a1 - a0) * (k + 0.5) / n, sl = laneLen(l, cx, scale), sh = carH(l, sl, aspect), cy = laneY(l, cx);
-          spots.push([cx - sl / 2, cy - sh, sl, sh]);
+        // at the frame edge a car may stick out of the picture a little
+        if (run === 0 && x0 <= 0.01) a0 -= laneLen(l, x0, scale) * 0.2;
+        if (j - 1 === SAMPLES && x1 >= 0.99) a1 += laneLen(l, x1, scale) * 0.2;
+        // pack whole cars one by one (they get smaller further away), then spread the slack
+        var slots = [], x = a0;
+        while (true) {
+          var sl = laneLen(l, Math.min(x1, Math.max(x0, x + laneLen(l, Math.min(x1, Math.max(x0, x)), scale) / 2)), scale);
+          if (x + sl * need > a1 + 1e-9) break;
+          slots.push(sl); x += sl * need;
         }
+        var gap = slots.length ? (a1 - x) / (slots.length + 1) : 0, pos = a0 + gap;
+        slots.forEach(function (sl) {
+          var cx = Math.min(1, Math.max(0, pos + sl * need / 2)), sh = carH(l, sl, aspect), cy = laneY(l, Math.min(x1, Math.max(x0, cx)));
+          spots.push([cx - sl / 2, cy - sh, sl, sh]);
+          pos += sl * need + gap;
+        });
         run = -1;
       }
       if (j <= SAMPLES && state[j] === 2) hidden.push(x0 + (x1 - x0) * j / SAMPLES);
