@@ -296,3 +296,22 @@ func TestOpenStreamHedged(t *testing.T) {
 		t.Fatalf("got %q after %v", b, time.Since(startAt))
 	}
 }
+
+func TestParkingLaneValidation(t *testing.T) {
+	ok := Prefs{ParkingLanes: []ParkingLane{{Cam: "c1", Kind: "p", Pts: [][2]float64{{0.1, 0.5}, {0.9, 0.6}}, L0: 0.1, L1: 0.2}}}
+	if err := ok.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []ParkingLane{
+		{Cam: "c1", Kind: "x", Pts: [][2]float64{{0.1, 0.5}, {0.9, 0.6}}, L0: 0.1, L1: 0.1},
+		{Cam: "c1", Kind: "p", Pts: [][2]float64{{0.9, 0.5}, {0.1, 0.6}}, L0: 0.1, L1: 0.1},
+		{Cam: "c1", Kind: "p", Pts: [][2]float64{{0.1, 0.5}}, L0: 0.1, L1: 0.1},
+		{Cam: "c1", Kind: "f", Pts: [][2]float64{{0.1, 0.5}, {0.9, 1.5}}, L0: 0.1, L1: 0.1},
+		{Cam: "c1", Kind: "f", Pts: [][2]float64{{0.1, 0.5}, {0.9, 0.5}}, L0: 0, L1: 0.1},
+	} {
+		p := Prefs{ParkingLanes: []ParkingLane{bad}}
+		if p.validate() == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
+	}
+}

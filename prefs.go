@@ -26,6 +26,19 @@ type Prefs struct {
 	Main   string            `json:"m,omitempty"`
 	// ParkingCams are the street cameras analysed on the parking tab.
 	ParkingCams []string `json:"pc,omitempty"`
+	// ParkingLanes are the lines where cars stand (curbs, rows) on those cameras.
+	ParkingLanes []ParkingLane `json:"pl,omitempty"`
+}
+
+// ParkingLane is a polyline (frame fractions, left to right) along the wheels of
+// parked cars. L0/L1 are the car length along the lane at its ends (fraction of
+// frame width); Kind is "p" for parallel parking, "f" for cars facing the camera.
+type ParkingLane struct {
+	Cam  string       `json:"c"`
+	Kind string       `json:"k"`
+	Pts  [][2]float64 `json:"p"`
+	L0   float64      `json:"l0"`
+	L1   float64      `json:"l1"`
 }
 
 const (
@@ -47,6 +60,22 @@ func (p *Prefs) validate() error {
 			delete(p.Names, k)
 		} else {
 			p.Names[k] = v
+		}
+	}
+	if len(p.ParkingLanes) > 60 {
+		return errors.New("слишком много полос")
+	}
+	for i, l := range p.ParkingLanes {
+		if len(l.Cam) > 40 || (l.Kind != "p" && l.Kind != "f") || len(l.Pts) < 2 || len(l.Pts) > 16 {
+			return fmt.Errorf("полоса %d: неверные данные", i+1)
+		}
+		for j, pt := range l.Pts {
+			if pt[0] < 0 || pt[0] > 1 || pt[1] < 0 || pt[1] > 1 || (j > 0 && pt[0] <= l.Pts[j-1][0]) {
+				return fmt.Errorf("полоса %d: точки вне кадра или не слева направо", i+1)
+			}
+		}
+		if l.L0 <= 0.005 || l.L0 > 0.6 || l.L1 <= 0.005 || l.L1 > 0.6 {
+			return fmt.Errorf("полоса %d: неверная длина машины", i+1)
 		}
 	}
 	for _, k := range p.ParkingCams {
@@ -91,7 +120,7 @@ func (s *PrefsStore) Get(ctx context.Context) Prefs {
 }
 
 func (p Prefs) isEmpty() bool {
-	return len(p.Order) == 0 && len(p.Hidden) == 0 && len(p.Names) == 0 && p.Main == "" && len(p.ParkingCams) == 0
+	return len(p.Order) == 0 && len(p.Hidden) == 0 && len(p.Names) == 0 && p.Main == "" && len(p.ParkingCams) == 0 && len(p.ParkingLanes) == 0
 }
 
 func (s *PrefsStore) empty(ctx context.Context) bool { return s.Get(ctx).isEmpty() }

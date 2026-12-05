@@ -9,20 +9,30 @@
     <div id="pk-status" class="pk-status">Готовлюсь…</div>
     <div class="pk-buttons">
       <button class="btn red small js-refresh"><svg><use href="#i-refresh"/></svg><span>Обновить</span></button>
-      <button class="btn small js-setup"><svg><use href="#i-sliders"/></svg><span>Камеры</span></button>
+      <button class="btn small js-setup"><svg><use href="#i-sliders"/></svg><span>Разметка</span></button>
     </div>
-    <div class="pk-legend"><i class="lg-free"></i>свободное место <i class="lg-car"></i>машина</div>
+    <div class="pk-legend"><i class="lg-free"></i>свободное место <i class="lg-car"></i>машина <i class="lg-lane"></i>полоса парковки</div>
   </div>
 </section>
 
 <section id="pk-settings" class="pk-editor" hidden>
   <div>
-    <h2>Камеры для парковки</h2>
-    <p class="muted">Отметьте камеры, на которых видна парковка. Сайт сам находит машины и свободные промежутки между ними. Пока страница открыта, он каждые 2 минуты делает снимок и запоминает, где обычно ставят машины. Поэтому со временем места у края ряда и там, где машины ставят каждый раз по-разному, определяются точнее.</p>
+    <h2>Разметка парковки</h2>
+    <p class="muted">Полоса — это линия вдоль колёс стоящих машин: вдоль бордюра или ряда. Сайт смотрит только на полосы и меряет, сколько машин влезет в свободные промежутки. Всё, что вне полос (дальние и платные парковки), он игнорирует.</p>
   </div>
-  <div id="pk-cams" class="pk-cams"></div>
+  <div class="pk-editor-row">
+    <label class="select"><select id="pk-cam"></select></label>
+    <label class="pk-check"><input type="checkbox" id="pk-cam-on"> показывать на вкладке</label>
+  </div>
+  <div class="pk-canvas-wrap"><canvas id="pk-draw"></canvas><div id="pk-hint" class="pk-draw-hint">Загружаю кадр…</div></div>
+  <div class="pk-editor-row">
+    <button class="btn small js-new-lane"><svg><use href="#i-plus"/></svg><span>Новая полоса</span></button>
+    <label class="select"><select id="pk-kind"><option value="p">машины стоят вдоль</option><option value="f">машины стоят передом</option></select></label>
+    <button class="btn small js-finish-lane" hidden>Готово</button>
+    <button class="btn small flat js-undo-pt" hidden>Убрать точку</button>
+  </div>
+  <ul id="pk-lanes" class="pk-list"></ul>
   <div class="pk-editor-row end">
-    <button class="btn small flat js-reset" title="Забыть, где обычно стоят машины">Сбросить обучение</button>
     <button class="btn small flat js-close">Отмена</button>
     <button class="btn small red js-save">Сохранить</button>
   </div>

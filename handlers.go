@@ -33,7 +33,6 @@ type App struct {
 	limiter  *Limiter
 	store    *Store
 	prefs    *PrefsStore
-	parking  *ParkingHistory
 	domru    *Domru
 	pages    map[string]*template.Template
 
@@ -68,7 +67,6 @@ func newApp(cfg Config) (*App, error) {
 		limiter:   newLimiter(),
 		store:     store,
 		prefs:     &PrefsStore{store: store},
-		parking:   &ParkingHistory{store: store},
 		domru:     newDomru(cfg.DomruBaseURL, store),
 		pages:     map[string]*template.Template{},
 		snapCache: map[string]snapEntry{},
@@ -119,9 +117,6 @@ func (a *App) routes() http.Handler {
 	mux.Handle("GET /api/prefs", a.auth(a.apiPrefsGet))
 	mux.Handle("POST /api/prefs", a.auth(a.apiPrefsSave))
 	mux.Handle("GET /parking", a.auth(a.parkingPage))
-	mux.Handle("GET /api/parking/history", a.auth(a.apiParkingHistory))
-	mux.Handle("POST /api/parking/observe", a.auth(a.apiParkingObserve))
-	mux.Handle("POST /api/parking/reset", a.auth(a.apiParkingReset))
 	return securityHeaders(mux)
 }
 

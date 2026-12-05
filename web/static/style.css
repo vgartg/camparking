@@ -214,3 +214,6 @@ svg.inline { width: 13px; height: 13px; fill: var(--muted); vertical-align: -2px
 .pk-info .pk-count b { font-size: 26px; color: var(--ok); }
 .pk-info .pk-count b.zero { color: var(--red); }
 .pk-info .pk-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.lg-lane { border-top: 2px dashed #ffd84a; height: 0 !important; margin-left: 8px; }
+.pk-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.pk-check input { accent-color: var(--red); width: 16px; height: 16px; }
