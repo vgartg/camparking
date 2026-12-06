@@ -41,28 +41,40 @@ func (s *Sessions) clear(w http.ResponseWriter) {
 }
 
 func (s *Sessions) valid(r *http.Request) bool {
+	_, ok := s.subject(r)
+	return ok
+}
+
+// subject returns who the session belongs to: "a" (owner) or "r:<id>:<ver>".
+func (s *Sessions) subject(r *http.Request) (string, bool) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return false
+		return "", false
 	}
 	enc, sig, ok := strings.Cut(c.Value, ".")
 	if !ok {
-		return false
+		return "", false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(enc)
 	if err != nil {
-		return false
+		return "", false
 	}
 	payload := string(raw)
 	if !hmac.Equal([]byte(sig), []byte(s.sign(payload))) {
-		return false
+		return "", false
 	}
-	_, expStr, ok := strings.Cut(payload, "|")
+	subj, expStr, ok := strings.Cut(payload, "|")
 	if !ok {
-		return false
+		return "", false
 	}
 	exp, err := strconv.ParseInt(expStr, 10, 64)
-	return err == nil && time.Now().Unix() < exp
+	if err != nil || time.Now().Unix() >= exp {
+		return "", false
+	}
+	if !strings.HasPrefix(subj, "r:") {
+		subj = "a" // owner (older cookies carry the owner's login here)
+	}
+	return subj, true
 }
 
 func (s *Sessions) sign(payload string) string {
@@ -132,4 +144,30 @@ func clientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// ---------- who is asking ----------
+
+type Principal struct {
+	Admin bool
+	ID    string
+	Login string
+	Name  string
+}
+
+func (p Principal) Display() string {
+	if p.Admin {
+		return "владелец"
+	}
+	if p.Name != "" {
+		return p.Name
+	}
+	return p.Login
+}
+
+type principalKey struct{}
+
+func principalFrom(r *http.Request) Principal {
+	p, _ := r.Context().Value(principalKey{}).(Principal)
+	return p
 }
