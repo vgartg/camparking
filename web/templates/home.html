@@ -3,31 +3,31 @@
 
 {{if .Error}}<div class="error">Не удалось загрузить устройства: {{.Error}}</div>{{end}}
 
-<div class="toolbar">
+{{if .Admin}}<div class="toolbar">
   <button class="btn small js-edit"><svg><use href="#i-sliders"/></svg><span>Настроить</span></button>
   <div class="edit-actions" hidden>
     <span class="hint">Перетаскивайте карточки за <svg class="inline"><use href="#i-grip"/></svg>, переименовывайте, скрывайте лишние. <svg class="inline"><use href="#i-star"/></svg> — главная камера.</span>
     <button class="btn small flat js-cancel">Отмена</button>
     <button class="btn small red js-save">Сохранить</button>
   </div>
-</div>
+</div>{{end}}
 
-<section class="grid" id="grid">
+<section class="grid" id="grid" data-role="{{if .Admin}}admin{{else}}resident{{end}}">
   {{range .Items}}
   <article class="cam{{if .Main}} main{{end}}{{if .Hidden}} is-hidden{{end}}" data-key="{{.Key}}" data-place="{{.PlaceID}}" data-door="{{.DoorID}}" data-camera="{{.CameraID}}" data-orig="{{.OrigName}}">
     <div class="screen">
       <img class="snap" alt="">
       <video class="live" playsinline muted hidden></video>
       <span class="badge">фото</span>
-      <div class="editbar">
+      {{if $.Admin}}<div class="editbar">
         <span class="grip" title="Перетащить"><svg><use href="#i-grip"/></svg></span>
         <button class="icon js-main" title="Сделать главной"><svg><use href="#i-star"/></svg></button>
         <button class="icon js-hide" title="Скрыть / показать"><svg class="on"><use href="#i-eye"/></svg><svg class="off"><use href="#i-eye-off"/></svg></button>
-      </div>
+      </div>{{end}}
     </div>
     <div class="meta">
       <h2 class="name">{{.Name}}</h2>
-      <input class="rename" value="{{.Name}}" maxlength="40" aria-label="Название камеры" hidden>
+      {{if $.Admin}}<input class="rename" value="{{.Name}}" maxlength="40" aria-label="Название камеры" hidden>{{end}}
       {{if .Address}}<p>{{.Address}}</p>{{end}}
     </div>
     <div class="actions">
@@ -39,10 +39,10 @@
 </section>
 
 {{if and (not .Items) (not .Error)}}<p class="empty">В аккаунте нет домофонов и камер.</p>{{end}}
-{{if and .Items (eq .Visible 0)}}<p class="empty">Все камеры скрыты. Нажмите «Настроить», чтобы вернуть.</p>{{end}}
+{{if and .Items (eq .Visible 0)}}<p class="empty">Все камеры скрыты.{{if .Admin}} Нажмите «Настроить», чтобы вернуть.{{end}}</p>{{end}}
 
 <div id="toast" class="toast" hidden></div>
 <script src="{{asset "vendor/mpegts.min.js"}}"></script>
-<script src="{{asset "vendor/Sortable.min.js"}}"></script>
+{{if .Admin}}<script src="{{asset "vendor/Sortable.min.js"}}"></script>{{end}}
 <script src="{{asset "app.js"}}"></script>
 {{end}}

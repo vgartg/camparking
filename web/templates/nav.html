@@ -4,6 +4,7 @@
   <nav>
     <a class="tab{{if eq .Nav "home"}} active{{end}}" href="/">Камеры</a>
     <a class="tab{{if eq .Nav "parking"}} active{{end}}" href="/parking">Парковка</a>
+    {{if .Admin}}<a class="tab{{if eq .Nav "admin"}} active{{end}}" href="/admin">Жители</a>{{end}}
   </nav>
 </header>
 {{end}}

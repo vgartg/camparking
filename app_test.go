@@ -199,6 +199,158 @@ func TestEndToEnd(t *testing.T) {
 	if !strings.Contains(body(mustGet(t, c, srv.URL+"/")), "Подъезд 1") {
 		t.Fatal("session not restored from backup")
 	}
+
+	// ---------- residents ----------
+	jsonReq := func(cl *http.Client, method, path, payload string) (int, map[string]any) {
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", srv.URL)
+		resp, err := cl.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+	code, created := jsonReq(c, "POST", "/api/admin/residents", `{"login":"kv57","name":"Кв. 57"}`)
+	if code != 200 || created["password"] == "" {
+		t.Fatalf("create resident: %d %v", code, created)
+	}
+	if code, _ := jsonReq(c, "POST", "/api/admin/residents", `{"login":"owner"}`); code != 400 {
+		t.Fatal("resident may not take the owner's login")
+	}
+	if code, _ := jsonReq(c, "POST", "/api/prefs", `{"h":["c556"]}`); code != 200 {
+		t.Fatal("owner could not hide a camera")
+	}
+
+	rjar, _ := cookiejar.New(nil)
+	rc := &http.Client{Jar: rjar}
+	login := func(pw string) int {
+		req, _ := http.NewRequest("POST", srv.URL+"/login", strings.NewReader(url.Values{"username": {"KV57"}, "password": {pw}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", srv.URL)
+		resp, err := rc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if login("wrong-password") != 401 {
+		t.Fatal("resident wrong password accepted")
+	}
+	if login(created["password"].(string)) != 200 {
+		t.Fatal("resident login failed")
+	}
+	rhome := body(mustGet(t, rc, srv.URL+"/"))
+	if !strings.Contains(rhome, "Подъезд 1") || strings.Contains(rhome, ">Двор<") || strings.Contains(rhome, "js-open") || strings.Contains(rhome, "js-edit") || strings.Contains(rhome, "/admin") {
+		t.Fatalf("resident home wrong:\n%s", rhome)
+	}
+	if code, _ := jsonReq(rc, "POST", "/api/open", `{"place":10,"door":20}`); code != 403 || opened != 1 {
+		t.Fatal("resident opened the door")
+	}
+	for _, p := range []string{"/api/prefs", "/api/diag", "/api/admin/state"} {
+		if r := mustGet(t, rc, p2(srv.URL, p)); r.StatusCode != 403 {
+			t.Fatalf("resident reached %s: %d", p, r.StatusCode)
+		}
+	}
+	if code, _ := jsonReq(rc, "POST", "/api/prefs", `{}`); code != 403 {
+		t.Fatal("resident changed prefs")
+	}
+	if code, _ := jsonReq(rc, "POST", "/api/admin/residents", `{"login":"evil"}`); code != 403 {
+		t.Fatal("resident created an account")
+	}
+	if r := mustGet(t, rc, srv.URL+"/api/snapshot?camera=556"); r.StatusCode != 403 {
+		t.Fatalf("resident saw a hidden camera: %d", r.StatusCode)
+	}
+	if r := mustGet(t, rc, srv.URL+"/api/snapshot?place=10&door=20&camera=555"); r.StatusCode != 200 {
+		t.Fatalf("resident snapshot: %d", r.StatusCode)
+	}
+
+	// Parking: the first check is allowed, the next one only after the cooldown.
+	code, claim := jsonReq(rc, "POST", "/api/parking/claim", ``)
+	if code != 200 {
+		t.Fatalf("claim: %d", code)
+	}
+	if code, _ := jsonReq(rc, "POST", "/api/parking/result", `{"token":"`+claim["token"].(string)+`","cams":[{"key":"c555","name":"A","free":3,"cars":5}]}`); code != 200 {
+		t.Fatalf("result: %d", code)
+	}
+	if code, st := jsonReq(rc, "POST", "/api/parking/claim", ``); code != 429 || st["next_allowed"] == nil {
+		t.Fatalf("second resident check allowed: %d", code)
+	}
+	if code, _ := jsonReq(c, "POST", "/api/parking/claim", ``); code != 200 {
+		t.Fatal("owner is not limited")
+	}
+
+	// A new password logs the resident out.
+	_, st := jsonReq(c, "GET", "/api/admin/state", ``)
+	id := st["residents"].([]any)[0].(map[string]any)["id"].(string)
+	if code, _ := jsonReq(c, "POST", "/api/admin/residents/"+id+"/reset", ``); code != 200 {
+		t.Fatal("reset failed")
+	}
+	if r := mustGet(t, rc, srv.URL+"/api/snapshot?place=10&door=20&camera=555"); r.StatusCode != 401 {
+		t.Fatalf("old resident session still valid: %d", r.StatusCode)
+	}
+
+	// The list survives a lost Key Value through the owner's signed backup.
+	backup := st["backup"].(string)
+	app.users.mu.Lock()
+	app.users.list, app.users.rev = nil, 0
+	app.users.mu.Unlock()
+	if code, res := jsonReq(c, "POST", "/api/admin/restore", `{"blob":"`+backup+`"}`); code != 200 || res["restored"] != true {
+		t.Fatalf("restore: %d %v", code, res)
+	}
+	if code, _ := jsonReq(c, "POST", "/api/admin/restore", `{"blob":"`+backup[:len(backup)-3]+`abc"}`); code != 400 {
+		t.Fatal("forged backup accepted")
+	}
+}
+
+func p2(base, p string) string { return base + p }
+
+func TestStreamGate(t *testing.T) {
+	g := newStreamGate(2, time.Minute, time.Minute, time.Hour)
+	_, relA, err := g.Acquire("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := g.Acquire("a"); err == nil {
+		t.Fatal("one user got two streams")
+	}
+	_, relB, _ := g.Acquire("b")
+	if _, _, err := g.Acquire("c"); err == nil {
+		t.Fatal("limit of 2 not enforced")
+	}
+	if g.Check("c") == nil {
+		t.Fatal("check should report the limit")
+	}
+	relA()
+	relA() // double release is harmless
+	if _, _, err := g.Acquire("a"); err == nil {
+		t.Fatal("cooldown not enforced")
+	}
+	if g.Check("c") != nil {
+		t.Fatal("c should be allowed now")
+	}
+	if g.Stats().Active != 1 {
+		t.Fatalf("check must not hold a slot: %+v", g.Stats())
+	}
+	relB()
+	g2 := newStreamGate(3, time.Minute, 0, 0)
+	if _, _, err := g2.Acquire("x"); err == nil {
+		t.Fatal("zero daily budget must block")
+	}
+}
+
+func TestPasswordHash(t *testing.T) {
+	h := hashPassword("abc-def")
+	if !checkPassword(h, "abc-def") || checkPassword(h, "abc-deg") || checkPassword("junk", "x") {
+		t.Fatal("password check wrong")
+	}
+	if p := newPassword(); len(p) != 14 {
+		t.Fatalf("password %q", p)
+	}
 }
 
 func mustGet(t *testing.T, c *http.Client, u string) *http.Response {

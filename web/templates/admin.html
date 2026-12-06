@@ -1,0 +1,33 @@
+{{define "content"}}
+{{template "nav" .}}
+
+<section class="adm">
+  <div class="adm-head">
+    <div>
+      <h1>Жители</h1>
+      <p class="muted">Жители видят камеры, которые показаны у вас на главной, и вкладку парковки. Открывать дверь, менять камеры и разметку они не могут. Живое видео у жителей ограничено: одновременно 3 потока, сеанс 3 минуты, общий дневной лимит.</p>
+    </div>
+  </div>
+
+  <form class="adm-new" id="adm-new">
+    <label class="field"><span>Логин</span><input name="login" required minlength="3" maxlength="32" pattern="[a-zA-Z0-9._\-]+" placeholder="kv57" autocomplete="off"></label>
+    <label class="field"><span>Имя или квартира</span><input name="name" maxlength="60" placeholder="Кв. 57, Иван" autocomplete="off"></label>
+    <button class="btn red" type="submit"><svg><use href="#i-plus"/></svg><span>Создать</span></button>
+  </form>
+
+  <div id="adm-secret" class="adm-secret" hidden>
+    <div><b>Данные для входа</b> — пароль показывается один раз, передайте его жителю лично.</div>
+    <div class="adm-secret-row"><code id="adm-secret-text"></code><button class="btn small js-copy">Скопировать</button></div>
+  </div>
+
+  <div class="adm-stats" id="adm-stats"></div>
+
+  <table class="adm-table">
+    <thead><tr><th>Логин</th><th>Имя</th><th>Был на сайте</th><th></th></tr></thead>
+    <tbody id="adm-list"><tr><td colspan="4" class="muted">Загрузка…</td></tr></tbody>
+  </table>
+</section>
+
+<div id="toast" class="toast" hidden></div>
+<script src="{{asset "admin.js"}}"></script>
+{{end}}
