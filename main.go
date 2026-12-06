@@ -30,6 +30,9 @@ func main() {
 		IdleTimeout:       120 * time.Second,
 		// no WriteTimeout: live video streams are long responses
 	}
+	bg, stopBg := context.WithCancel(context.Background())
+	trafficDone := make(chan struct{})
+	go func() { app.traffic.Run(bg); close(trafficDone) }()
 	go func() {
 		slog.Info("listening", "port", cfg.Port, "redis", cfg.RedisURL != "")
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -43,4 +46,6 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	srv.Shutdown(ctx)
+	stopBg()
+	<-trafficDone
 }

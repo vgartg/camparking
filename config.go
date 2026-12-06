@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -15,6 +16,8 @@ type Config struct {
 	RedisURL      string // optional; without it credentials live in memory only
 	DomruBaseURL  string
 	InsecureDev   bool // allow cookies over plain http (local development only)
+	// ResidentLiveMinutes is the daily budget of live video for all residents together.
+	ResidentLiveMinutes int
 }
 
 func loadConfig() (Config, error) {
@@ -26,6 +29,11 @@ func loadConfig() (Config, error) {
 		RedisURL:      os.Getenv("REDIS_URL"),
 		DomruBaseURL:  strings.TrimRight(getenv("DOMRU_BASE_URL", "https://myhome.proptech.ru"), "/"),
 		InsecureDev:   os.Getenv("INSECURE_DEV") == "1",
+	}
+	if n, err := strconv.Atoi(os.Getenv("RESIDENT_LIVE_MINUTES")); err == nil && n >= 0 {
+		c.ResidentLiveMinutes = n
+	} else {
+		c.ResidentLiveMinutes = 60
 	}
 	if len(c.Password) < 12 {
 		return c, errors.New("APP_PASSWORD must be set and at least 12 characters long")

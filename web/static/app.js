@@ -1,7 +1,8 @@
 (function () {
   'use strict';
-  var SNAP_EVERY = 3000;
-  var LIVE_LIMIT = 5 * 60 * 1000;   // manual video stops after 5 min
+  var RESIDENT = (document.getElementById('grid') || {}).dataset && document.getElementById('grid').dataset.role === 'resident';
+  var SNAP_EVERY = RESIDENT ? 8000 : 3000;
+  var LIVE_LIMIT = (RESIDENT ? 3 : 5) * 60 * 1000;   // manual video stops after a few minutes
   var MAIN_IDLE = 15 * 60 * 1000;   // main video pauses after 15 min to save traffic
   var editing = false;
 
@@ -15,7 +16,14 @@
     toastTimer = setTimeout(function () { toastEl.hidden = true; }, ms || 3500);
   }
 
+  function fmtWait(sec) {
+    if (sec < 60) return sec + ' сек';
+    var m = Math.ceil(sec / 60);
+    if (m < 60) return m + ' мин';
+    return Math.floor(m / 60) + ' ч ' + (m % 60) + ' мин';
+  }
   function explainStream(cam) {
+    if (RESIDENT) return Promise.resolve('Видео сейчас недоступно, попробуйте позже. Фото продолжают обновляться.');
     return fetch('/api/diag/stream/' + cam).then(function (r) { return r.json(); }).then(function (d) {
       console.log('[domofon] stream diag', d);
       if (d.video_api_error) return 'Дом.ру не выдал ссылку на видео: ' + d.video_api_error;
@@ -29,7 +37,14 @@
   var mseOK = !!(window.mpegts && mpegts.getFeatureList().mseLivePlayback);
   var cards = Array.prototype.slice.call(document.querySelectorAll('.cam'));
 
+  // only refresh photos of cards that are on screen
+  var onScreen = new WeakMap();
+  var io = 'IntersectionObserver' in window ? new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) { onScreen.set(e.target, e.isIntersecting); });
+  }, { rootMargin: '200px' }) : null;
+
   cards.forEach(function (card) {
+    if (io) { onScreen.set(card, true); io.observe(card); }
     var img = card.querySelector('.snap');
     var video = card.querySelector('.live');
     var badge = card.querySelector('.badge');
@@ -41,7 +56,7 @@
     // ---------- snapshots ----------
     function nextSnap(delay) { clearTimeout(snapTimer); snapTimer = setTimeout(loadSnap, delay); }
     function loadSnap() {
-      if (player || document.hidden || (card.classList.contains('is-hidden') && !editing)) return nextSnap(SNAP_EVERY);
+      if (player || document.hidden || (card.classList.contains('is-hidden') && !editing) || (io && img.src && !onScreen.get(card))) return nextSnap(SNAP_EVERY);
       var p = new URLSearchParams();
       if (card.dataset.place !== '0') p.set('place', card.dataset.place);
       if (card.dataset.door !== '0') p.set('door', card.dataset.door);
@@ -69,12 +84,21 @@
     }
     function failed(auto) {
       stopLive();
+      if (RESIDENT) { toast('Видео остановлено: сеанс закончился или связь прервалась. Включить снова можно через минуту.', false, 6000); return; }
       if (auto || !card._retried) { card._retried = !auto; scheduleRetry(true); return; }
       card._retried = false;
       explainStream(cam).then(function (msg) { toast(msg, true, 8000); });
     }
-    function startLive(auto) {
+    function startLive(auto, checked) {
       if (!cam || player) return;
+      if (RESIDENT && !checked) {
+        if (auto) return; // residents never start video automatically
+        fetch('/api/live/check').then(function (r) { return r.json(); }).then(function (c) {
+          if (!c.ok) { toast(c.error + ' Можно будет через ' + fmtWait(c.retry_after) + '.', true, 7000); return; }
+          startLive(false, true);
+        }).catch(function () { toast('Видео сейчас недоступно', true); });
+        return;
+      }
       if (!mseOK) { if (!auto) toast('Этот браузер не умеет показывать живое видео', true); return; }
       gotFrames = false;
       player = mpegts.createPlayer(
@@ -94,6 +118,7 @@
       liveTimer = setTimeout(function () {
         stopLive();
         if (auto) toast('Видео на паузе, чтобы не тратить трафик. Нажмите «Видео».');
+        else if (RESIDENT) toast('Сеанс видео — 3 минуты, чтобы хватило всем. Включить снова можно через минуту.', false, 6000);
       }, auto ? MAIN_IDLE : LIVE_LIMIT);
       failTimer = setTimeout(function () { if (player && !gotFrames) failed(auto); }, 30000);
       // watchdog: the stream can silently stall; reconnect if the picture freezes
@@ -115,10 +140,10 @@
       retryDelay = Math.min(retryDelay * 2, 60000);
     }
     if (liveBtn) liveBtn.addEventListener('click', function () { player ? stopLive() : startLive(false); });
-    if (card.classList.contains('main')) startLive(true);
+    if (card.classList.contains('main') && !RESIDENT) startLive(true);
 
     card._stop = stopLive;
-    card._resume = function () { if (card.classList.contains('main')) startLive(true); };
+    card._resume = function () { if (card.classList.contains('main') && !RESIDENT) startLive(true); };
 
     // ---------- hold to open ----------
     if (openBtn) {
