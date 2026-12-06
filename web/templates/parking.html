@@ -9,7 +9,7 @@
     <div id="pk-status" class="pk-status">Готовлюсь…</div>
     <div class="pk-buttons">
       <button class="btn red small js-refresh"><svg><use href="#i-refresh"/></svg><span>Обновить</span></button>
-      <button class="btn small js-setup"><svg><use href="#i-sliders"/></svg><span>Разметка</span></button>
+      {{if .Admin}}<button class="btn small js-setup"><svg><use href="#i-sliders"/></svg><span>Разметка</span></button>{{end}}
     </div>
     <div class="pk-legend"><i class="lg-free"></i>свободное место <i class="lg-car"></i>машина <i class="lg-lane"></i>полоса парковки</div>
   </div>

@@ -6,7 +6,8 @@
   var selected = (prefs.pc || []).slice();
   var lanes = (prefs.pl || []).slice();
   var VEHICLES = { car: 1, truck: 1, bus: 1 };
-  var MIN_SCORE = 0.3, LANE_SCORE = 0.25, NEAR_H = 0.03, AUTO_MS = 120000, SAMPLES = 300;
+  var MIN_SCORE = 0.3, LANE_SCORE = 0.25, NEAR_H = 0.03, SAMPLES = 300;
+  var ADMIN = !!boot.admin;
 
   var $ = function (id) { return document.getElementById(id); };
   var statusEl = $('pk-status'), freeEl = $('pk-free'), freeLabel = $('pk-free-label'), grid = $('pk-grid');
@@ -296,9 +297,81 @@
   var running = false, timer = null, lastCars = {};
   function lanesOf(key, list) { return (list || lanes).filter(function (l) { return l.c === key; }); }
 
-  function analyze() {
+  function ago(sec) {
+    if (sec < 60) return 'только что';
+    var m = Math.round(sec / 60);
+    if (m < 60) return m + ' ' + plural(m, 'минуту', 'минуты', 'минут') + ' назад';
+    var h = Math.floor(m / 60);
+    return h + ' ' + plural(h, 'час', 'часа', 'часов') + ' назад';
+  }
+  function atTime(unix) { return new Date(unix * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); }
+  function setTotal(total) {
+    freeEl.textContent = String(total);
+    freeLabel.textContent = plural(total, 'свободное место', 'свободных места', 'свободных мест');
+    document.querySelector('.pk-big').classList.toggle('none', total === 0);
+  }
+  var refreshBtn = document.querySelector('.js-refresh');
+
+  // Shows the shared result of the last check (made by anyone) without new requests to the cameras.
+  function showShared(st) {
+    var last = st.last;
+    grid.innerHTML = '';
+    if (!last) { freeEl.textContent = '—'; freeLabel.textContent = 'ещё не проверяли'; }
+    else {
+      setTotal(last.total);
+      last.cams.forEach(function (c) {
+        var el = document.createElement('article');
+        el.className = 'pk-card';
+        el.innerHTML = '<div class="pk-frame"><img alt=""><span class="badge"></span></div>' +
+          '<div class="pk-info"><h2></h2><div class="pk-count"><b></b><span></span></div><div class="pk-sub"></div></div>';
+        if (c.img) el.querySelector('img').src = c.img;
+        el.querySelector('.badge').textContent = atTime(last.at);
+        el.querySelector('h2').textContent = c.name;
+        var b = el.querySelector('.pk-count b'); b.textContent = c.free; b.classList.toggle('zero', c.free === 0);
+        el.querySelector('.pk-count span').textContent = c.free ? plural(c.free, 'свободное место', 'свободных места', 'свободных мест') : 'мест нет';
+        el.querySelector('.pk-sub').textContent = c.note || '';
+        grid.appendChild(el);
+      });
+    }
+    var now = Date.now() / 1000, msg = '';
+    if (last) msg = 'Парковку проверяли ' + ago(now - last.at) + ' (в ' + atTime(last.at) + '), свободных мест: ' + last.total + '.';
+    if (st.running_by) msg += ' Сейчас идёт новая проверка — обновите страницу через минуту.';
+    else if (st.next_allowed) msg += ' Следующую проверку можно запустить в ' + atTime(st.next_allowed) + '.';
+    statusEl.textContent = msg || 'Нажмите «Обновить», чтобы проверить парковку.';
+    refreshBtn.disabled = !st.can_check;
+  }
+
+  function loadState() {
+    return fetch('/api/parking/state').then(function (r) { return r.json(); });
+  }
+
+  // start: page entry or the button. The owner always checks; a resident checks
+  // only if the shared result is old enough, otherwise sees the last one.
+  function start() {
     if (running) return;
-    clearTimeout(timer); timer = null;
+    loadState().then(function (st) {
+      if (!st.can_check) { showShared(st); return; }
+      return fetch('/api/parking/claim', { method: 'POST' }).then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok) { showShared(j); return; }
+          analyze(j.token);
+        });
+      });
+    }).catch(function (e) { statusEl.textContent = 'Не удалось получить данные: ' + e.message; });
+  }
+
+  function frameJPEG(canvas) {
+    var w = Math.min(960, canvas.width), h = Math.round(canvas.height * w / canvas.width);
+    var c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(canvas, 0, 0, w, h);
+    var q = 0.72, url = c.toDataURL('image/jpeg', q);
+    while (url.length > 390000 && q > 0.3) { q -= 0.12; url = c.toDataURL('image/jpeg', q); }
+    return url.length > 390000 ? '' : url;
+  }
+
+  function analyze(token) {
+    if (running) return;
+    var shared = [];
     var list = selected.map(camByKey).filter(Boolean);
     grid.innerHTML = '';
     if (!list.length) {
@@ -341,8 +414,10 @@
                 el.querySelector('.pk-count span').textContent = free ? plural(free, 'свободное место', 'свободных места', 'свободных мест') : 'мест нет';
               }
               var hidden = results.some(function (r) { return r.hidden.length > SAMPLES * 0.08; });
-              el.querySelector('.pk-sub').textContent = 'машин на полосах: ' + results.reduce(function (s, r) { return s + r.attached.length; }, 0) +
-                (hidden ? ' · часть полосы загорожена, там не проверить' : '');
+              var carsN = results.reduce(function (s, r) { return s + r.attached.length; }, 0);
+              var note = 'машин на полосах: ' + carsN + (hidden ? ' · часть полосы загорожена, там не проверить' : '');
+              el.querySelector('.pk-sub').textContent = note;
+              if (camLanes.length) shared.push({ key: c.key, name: c.name, free: free, cars: carsN, note: note, img: frameJPEG(el.querySelector('canvas')) });
             });
           }).catch(function (e) {
             failed++;
@@ -353,25 +428,23 @@
         });
       }, Promise.resolve());
     }).then(function () {
-      freeEl.textContent = String(total);
-      freeLabel.textContent = plural(total, 'свободное место', 'свободных места', 'свободных мест');
-      document.querySelector('.pk-big').classList.toggle('none', total === 0);
+      setTotal(total);
       statusEl.textContent = 'Обновлено в ' + hhmm() + (failed ? ' · не удалось проверить камер: ' + failed : '') +
-        (noLanes ? ' · без разметки камер: ' + noLanes : '') + ' · обновится само через 2 мин.';
+        (noLanes ? ' · без разметки камер: ' + noLanes : '') + '.';
+      if (token && shared.length && failed < list.length) {
+        return fetch('/api/parking/result', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token, cams: shared }) })
+          .then(function () { return loadState(); })
+          .then(function (st) { if (!ADMIN && st.next_allowed) statusEl.textContent += ' Следующую проверку можно запустить в ' + atTime(st.next_allowed) + '.'; refreshBtn.disabled = !st.can_check; });
+      }
     }).catch(function (e) {
       statusEl.textContent = 'Не удалось запустить распознавание: ' + e.message;
       console.error('[parking]', e);
     }).finally(function () {
       running = false;
-      if (!document.hidden) timer = setTimeout(analyze, AUTO_MS);
     });
   }
 
-  document.addEventListener('visibilitychange', function () {
-    if (document.hidden) { clearTimeout(timer); timer = null; }
-    else if (!running && !timer) analyze();
-  });
-  document.querySelector('.js-refresh').addEventListener('click', analyze);
+  refreshBtn.addEventListener('click', start);
 
   // ---------- lane editor ----------
   var settings = $('pk-settings'), camSel = $('pk-cam'), camOn = $('pk-cam-on'), kindSel = $('pk-kind');
@@ -473,7 +546,7 @@
     if (camOn.checked && i < 0) draftSel.push(camSel.value);
     if (!camOn.checked && i >= 0) draftSel.splice(i, 1);
   });
-  document.querySelector('.js-setup').addEventListener('click', function () {
+  if (ADMIN) document.querySelector('.js-setup').addEventListener('click', function () {
     if (!settings.hidden) { settings.hidden = true; return; }
     draftLanes = lanes.slice(); draftSel = selected.slice();
     if (selected.length) camSel.value = selected[0];
@@ -487,9 +560,9 @@
       return fetch('/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) });
     }).then(function (r) {
       if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || 'ошибка'); });
-      selected = draftSel.slice(); lanes = draftLanes.slice(); settings.hidden = true; toast('Сохранено'); analyze();
+      selected = draftSel.slice(); lanes = draftLanes.slice(); settings.hidden = true; toast('Сохранено'); start();
     }).catch(function (e) { toast('Не сохранилось: ' + e.message, true); });
   });
 
-  analyze();
+  start();
 })();
