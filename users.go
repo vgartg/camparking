@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,37 +22,59 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// Residents are neighbours the owner invites: they may watch cameras and the
-// parking tab, nothing else. The list lives in Redis and, because the free Key
-// Value can lose data on restart, also in a server-signed backup that the
-// owner's browser keeps and hands back after a restart.
+// Residents register themselves by signing in to their own Dom.ru account; one
+// site account per apartment (Dom.ru place). They can then sign in with the
+// login and password the site gave them, or again through Dom.ru.
+//
+// The list lives in Redis. Because the free Key Value may lose data on restart,
+// it is also kept as a server-signed backup in the owner's browser, and every
+// resident's browser keeps an encrypted copy of their own record.
 
 const (
-	usersRedisKey = "domofon:users"
-	pbkdfIter     = 60000
-	maxResidents  = 300
+	usersRedisKey  = "domofon:users"
+	pbkdfIter      = 60000
+	maxResidents   = 500
+	consentVersion = "2026-12-25"
+	minPasswordLen = 8
 )
 
 type Resident struct {
-	ID       string `json:"id"`
-	Login    string `json:"l"`
-	Name     string `json:"n,omitempty"`
-	Hash     string `json:"h"`
-	Ver      int    `json:"v"`
-	Created  int64  `json:"c"`
-	Disabled bool   `json:"d,omitempty"`
+	ID       string   `json:"id"`
+	Place    int      `json:"p"`            // Dom.ru place: the apartment
+	Login    string   `json:"l"`            // main login (phone or contract number)
+	Alt      []string `json:"al,omitempty"` // other phones/contracts used to sign in via Dom.ru
+	Name     string   `json:"n"`
+	Entrance int      `json:"e"`
+	Apt      int      `json:"a"`
+	Hash     string   `json:"h"`
+	TempPW   bool     `json:"t,omitempty"` // still the password the site generated
+	Ver      int      `json:"v"`
+	Created  int64    `json:"c"`
+	Consent  string   `json:"cs"` // version and time of the consent to data processing
+	Disabled bool     `json:"d,omitempty"`
+}
+
+func (r Resident) hasLogin(l string) bool {
+	if r.Login == l {
+		return true
+	}
+	for _, a := range r.Alt {
+		if a == l {
+			return true
+		}
+	}
+	return false
 }
 
 type UsersStore struct {
-	mu      sync.RWMutex
+	mu      sync.Mutex
 	list    []Resident
-	rev     int64 // bumps on every change; newer backups win
+	gone    []string // deleted ids: never restored from a resident's own copy
+	rev     int64    // bumps on every change; newer backups win
 	loaded  bool
 	store   *Store
 	signKey []byte
 }
-
-var loginRe = regexp.MustCompile(`^[a-z0-9._-]{3,32}$`)
 
 func hashPassword(pw string) string {
 	salt := make([]byte, 16)
@@ -86,21 +109,82 @@ func randomToken(n int) string {
 // newPassword returns an easy-to-type password without look-alike characters.
 func newPassword() string {
 	const alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
-	b := make([]byte, 12)
-	rand.Read(b)
 	out := make([]byte, 0, 14)
-	for i, v := range b {
+	for i := 0; i < 12; i++ {
 		if i == 4 || i == 8 {
 			out = append(out, '-')
 		}
-		out = append(out, alphabet[int(v)%len(alphabet)])
+		out = append(out, alphabet[randInt(len(alphabet))])
 	}
 	return string(out)
+}
+
+// randInt returns a uniform random number in [0, n) without modulo bias.
+func randInt(n int) int {
+	var b [1]byte
+	limit := 256 - 256%n
+	for {
+		rand.Read(b[:])
+		if int(b[0]) < limit {
+			return int(b[0]) % n
+		}
+	}
+}
+
+// normLogin turns what people type into the stored form: phones become +7XXXXXXXXXX.
+func normLogin(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if strings.ContainsAny(s, "abcdefghijklmnopqrstuvwxyz") {
+		return s
+	}
+	if p, err := normalizePhone(s); err == nil {
+		return p
+	}
+	return s
+}
+
+var nameRe = regexp.MustCompile(`^[А-Яа-яЁё]+(?:[ -][А-Яа-яЁё]+)*$`)
+
+// Profile is what a resident tells about themselves.
+type Profile struct {
+	Name     string
+	Entrance int
+	Apt      int
+}
+
+func parseProfile(name, entrance, apt string) (Profile, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	if n := utf8.RuneCountInString(name); n < 2 || n > 40 || !nameRe.MatchString(name) {
+		return Profile{}, errors.New("Имя: от 2 до 40 русских букв, можно пробел или дефис")
+	}
+	e, err := strconv.Atoi(entrance)
+	if err != nil || (e != 1 && e != 2) {
+		return Profile{}, errors.New("Выберите подъезд: 1 или 2")
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(apt))
+	if err != nil || n < 1 || n > 2000 {
+		return Profile{}, errors.New("Номер квартиры — целое число больше нуля")
+	}
+	return Profile{Name: name, Entrance: e, Apt: n}, nil
+}
+
+func checkNewPassword(pw, again string) error {
+	if utf8.RuneCountInString(pw) < minPasswordLen {
+		return errors.New("Пароль должен быть не короче 8 символов")
+	}
+	if len(pw) > 128 {
+		return errors.New("Слишком длинный пароль")
+	}
+	if pw != again {
+		return errors.New("Пароли не совпадают")
+	}
+	return nil
 }
 
 type usersBlob struct {
 	Rev  int64      `json:"rev"`
 	List []Resident `json:"list"`
+	Gone []string   `json:"gone,omitempty"`
 }
 
 func (u *UsersStore) load(ctx context.Context) {
@@ -120,15 +204,15 @@ func (u *UsersStore) load(ctx context.Context) {
 	}
 	var b usersBlob
 	if json.Unmarshal(val, &b) == nil {
-		u.list, u.rev = b.List, b.Rev
+		u.list, u.rev, u.gone = b.List, b.Rev, b.Gone
 	}
 }
 
 func (u *UsersStore) save() {
-	blob, _ := json.Marshal(usersBlob{Rev: u.rev, List: u.list})
 	if u.store.rdb == nil {
 		return
 	}
+	blob, _ := json.Marshal(usersBlob{Rev: u.rev, List: u.list, Gone: u.gone})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := u.store.rdb.Set(ctx, usersRedisKey, blob, 0).Err(); err != nil {
@@ -141,43 +225,54 @@ func (u *UsersStore) List(ctx context.Context) ([]Resident, int64) {
 	defer u.mu.Unlock()
 	u.load(ctx)
 	out := append([]Resident(nil), u.list...)
-	sort.Slice(out, func(i, j int) bool { return out[i].Created < out[j].Created })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Entrance != out[j].Entrance {
+			return out[i].Entrance < out[j].Entrance
+		}
+		return out[i].Apt < out[j].Apt
+	})
 	return out, u.rev
 }
 
-func (u *UsersStore) Get(ctx context.Context, id string) (Resident, bool) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.load(ctx)
+func (u *UsersStore) find(fn func(r Resident) bool) (Resident, bool) {
 	for _, r := range u.list {
-		if r.ID == id {
+		if fn(r) {
 			return r, true
 		}
 	}
 	return Resident{}, false
 }
 
+func (u *UsersStore) Get(ctx context.Context, id string) (Resident, bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.load(ctx)
+	return u.find(func(r Resident) bool { return r.ID == id })
+}
+
+func (u *UsersStore) ByPlace(ctx context.Context, place int) (Resident, bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.load(ctx)
+	return u.find(func(r Resident) bool { return r.Place == place })
+}
+
 // Authenticate checks a resident login; always spends the same hashing time.
 func (u *UsersStore) Authenticate(ctx context.Context, login, pw string) (Resident, bool) {
-	login = strings.ToLower(strings.TrimSpace(login))
+	l := normLogin(login)
+	raw := strings.ToLower(strings.TrimSpace(login))
 	u.mu.Lock()
 	u.load(ctx)
-	var found *Resident
-	for i := range u.list {
-		if u.list[i].Login == login {
-			r := u.list[i]
-			found = &r
-		}
-	}
+	found, ok := u.find(func(r Resident) bool { return r.hasLogin(l) || r.hasLogin(raw) })
 	u.mu.Unlock()
-	if found == nil {
+	if !ok {
 		checkPassword(dummyHash, pw)
 		return Resident{}, false
 	}
 	if !checkPassword(found.Hash, pw) || found.Disabled {
 		return Resident{}, false
 	}
-	return *found, true
+	return found, true
 }
 
 func (u *UsersStore) mutate(ctx context.Context, fn func() error) error {
@@ -192,28 +287,18 @@ func (u *UsersStore) mutate(ctx context.Context, fn func() error) error {
 	return nil
 }
 
-func (u *UsersStore) Create(ctx context.Context, login, name, reserved string) (Resident, string, error) {
-	login = strings.ToLower(strings.TrimSpace(login))
-	name = strings.TrimSpace(name)
-	if !loginRe.MatchString(login) {
-		return Resident{}, "", errors.New("логин: 3–32 символа, латиница, цифры, точка, дефис")
-	}
-	if strings.EqualFold(login, reserved) {
-		return Resident{}, "", errors.New("этот логин занят")
-	}
-	if utf8.RuneCountInString(name) > 60 {
-		return Resident{}, "", errors.New("слишком длинное имя")
-	}
+// Register creates the account of an apartment and returns its temporary password.
+func (u *UsersStore) Register(ctx context.Context, place int, login string, p Profile) (Resident, string, error) {
 	pw := newPassword()
-	r := Resident{ID: randomToken(9), Login: login, Name: name, Hash: hashPassword(pw), Ver: 1, Created: time.Now().Unix()}
+	r := Resident{ID: randomToken(9), Place: place, Login: login, Name: p.Name, Entrance: p.Entrance, Apt: p.Apt,
+		Hash: hashPassword(pw), TempPW: true, Ver: 1, Created: time.Now().Unix(),
+		Consent: consentVersion + "@" + time.Now().UTC().Format(time.RFC3339)}
 	err := u.mutate(ctx, func() error {
 		if len(u.list) >= maxResidents {
-			return errors.New("слишком много аккаунтов")
+			return errors.New("Регистрация временно закрыта")
 		}
-		for _, x := range u.list {
-			if x.Login == login {
-				return errors.New("такой логин уже есть")
-			}
+		if _, dup := u.find(func(x Resident) bool { return x.Place == place }); dup {
+			return errors.New("Аккаунт этой квартиры уже есть: войдите через Дом.ру ещё раз")
 		}
 		u.list = append(u.list, r)
 		return nil
@@ -221,25 +306,43 @@ func (u *UsersStore) Create(ctx context.Context, login, name, reserved string) (
 	return r, pw, err
 }
 
-func (u *UsersStore) update(ctx context.Context, id string, fn func(r *Resident)) error {
-	return u.mutate(ctx, func() error {
+func (u *UsersStore) update(ctx context.Context, id string, fn func(r *Resident)) (Resident, error) {
+	var out Resident
+	err := u.mutate(ctx, func() error {
 		for i := range u.list {
 			if u.list[i].ID == id {
 				fn(&u.list[i])
+				out = u.list[i]
 				return nil
 			}
 		}
 		return errors.New("аккаунт не найден")
 	})
+	return out, err
 }
 
-// ResetPassword sets a new password and logs the resident out everywhere.
-func (u *UsersStore) ResetPassword(ctx context.Context, id string) (string, error) {
-	pw := newPassword()
-	return pw, u.update(ctx, id, func(r *Resident) { r.Hash = hashPassword(pw); r.Ver++ })
+// AddLogin remembers another phone or contract that signs in to this apartment.
+func (u *UsersStore) AddLogin(ctx context.Context, id, login string) (Resident, error) {
+	if r, ok := u.Get(ctx, id); ok && r.hasLogin(login) {
+		return r, nil
+	}
+	return u.update(ctx, id, func(r *Resident) {
+		if len(r.Alt) < 10 {
+			r.Alt = append(r.Alt, login)
+		}
+	})
 }
 
-func (u *UsersStore) SetDisabled(ctx context.Context, id string, off bool) error {
+// SetPassword changes the password and signs the account out everywhere else.
+func (u *UsersStore) SetPassword(ctx context.Context, id, pw string) (Resident, error) {
+	return u.update(ctx, id, func(r *Resident) { r.Hash = hashPassword(pw); r.TempPW = false; r.Ver++ })
+}
+
+func (u *UsersStore) SetProfile(ctx context.Context, id string, p Profile) (Resident, error) {
+	return u.update(ctx, id, func(r *Resident) { r.Name, r.Entrance, r.Apt = p.Name, p.Entrance, p.Apt })
+}
+
+func (u *UsersStore) SetDisabled(ctx context.Context, id string, off bool) (Resident, error) {
 	return u.update(ctx, id, func(r *Resident) { r.Disabled = off; r.Ver++ })
 }
 
@@ -248,6 +351,10 @@ func (u *UsersStore) Delete(ctx context.Context, id string) error {
 		for i := range u.list {
 			if u.list[i].ID == id {
 				u.list = append(u.list[:i], u.list[i+1:]...)
+				u.gone = append(u.gone, id)
+				if len(u.gone) > 2000 {
+					u.gone = u.gone[len(u.gone)-2000:]
+				}
 				return nil
 			}
 		}
@@ -255,11 +362,52 @@ func (u *UsersStore) Delete(ctx context.Context, id string) error {
 	})
 }
 
+// ---------- the resident's own encrypted copy (cookie) ----------
+
+func (u *UsersStore) Seal(r Resident) string {
+	b, _ := json.Marshal(r)
+	return u.store.crypt.seal(append([]byte("resident:"), b...))
+}
+
+// RestoreOwn brings back a resident's record from their own copy after the Key
+// Value lost it. A record that still exists or was deleted is never touched,
+// and the list revision is kept so the owner's backup still wins.
+func (u *UsersStore) RestoreOwn(ctx context.Context, sealed string) (Resident, bool) {
+	plain, err := u.store.crypt.open(sealed)
+	if err != nil || !strings.HasPrefix(string(plain), "resident:") {
+		return Resident{}, false
+	}
+	var r Resident
+	if json.Unmarshal(plain[len("resident:"):], &r) != nil || r.ID == "" || r.Place == 0 {
+		return Resident{}, false
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.load(ctx)
+	if !u.loaded {
+		return Resident{}, false
+	}
+	for _, g := range u.gone {
+		if g == r.ID {
+			return Resident{}, false
+		}
+	}
+	if cur, ok := u.find(func(x Resident) bool { return x.ID == r.ID || x.Place == r.Place }); ok {
+		return cur, cur.ID == r.ID
+	}
+	u.list = append(u.list, r)
+	u.save()
+	slog.Info("resident restored from their own copy")
+	return r, true
+}
+
 // ---------- signed backup kept by the owner's browser ----------
 
 func (u *UsersStore) Backup(ctx context.Context) string {
-	list, rev := u.List(ctx)
-	payload, _ := json.Marshal(usersBlob{Rev: rev, List: list})
+	u.mu.Lock()
+	u.load(ctx)
+	payload, _ := json.Marshal(usersBlob{Rev: u.rev, List: u.list, Gone: u.gone})
+	u.mu.Unlock()
 	m := hmac.New(sha256.New, u.signKey)
 	m.Write(payload)
 	return base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
@@ -291,7 +439,7 @@ func (u *UsersStore) Restore(ctx context.Context, blob string) (bool, error) {
 	if b.Rev <= u.rev {
 		return false, nil
 	}
-	u.list, u.rev = b.List, b.Rev
+	u.list, u.rev, u.gone = b.List, b.Rev, b.Gone
 	u.save()
 	slog.Info("residents restored from owner's backup", "count", len(b.List))
 	return true, nil
