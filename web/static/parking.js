@@ -204,12 +204,14 @@
     // calibrate the car size of this lane from cars standing on it right now
     var scale = 1, needAbs = 0;
     var ratios = attached.map(function (c) { return c[2] / laneLen(l, Math.min(x1, Math.max(x0, c[0] + c[2] / 2))); });
+    // Calibration may only shrink the marked car size: detected boxes are often
+    // wider than the car (shadows, angle), and growing spots hides real places.
     if (l.k === 'p') {
-      if (ratios.length >= 2) scale = Math.min(1.15, Math.max(0.7, median(ratios)));
+      if (ratios.length >= 2) scale = Math.min(1.0, Math.max(0.7, median(ratios)));
     } else if (ratios.length >= 2) {
       // cars facing the camera stand at an angle: their boxes overlap their
       // neighbours', so a free place needs less than one full box width
-      scale = Math.min(1.3, Math.max(0.7, median(ratios)));
+      scale = Math.min(1.0, Math.max(0.7, median(ratios)));
       var byX = attached.slice().sort(function (a, b) { return a[0] - b[0]; }), ov = [];
       for (var q = 1; q < byX.length; q++) {
         var prev = byX[q - 1], cur = byX[q], d = prev[0] + prev[2] - cur[0];
@@ -217,7 +219,8 @@
       }
       needAbs = ov.length ? Math.min(0.3, median(ov)) : 0;
     }
-    var occluders = others.concat(people);
+    // a person is narrow: only the middle of the box can hide a car behind
+    var occluders = others.concat(people.map(function (b) { return [b[0] + b[2] * 0.25, b[1], b[2] * 0.5, b[3]]; }));
     var state = new Array(SAMPLES + 1);
     for (var i = 0; i <= SAMPLES; i++) {
       var x = x0 + (x1 - x0) * i / SAMPLES, y = laneY(l, x), h = carH(l, laneLen(l, x, scale), aspect), st = 0;
@@ -271,7 +274,8 @@
     ctx.drawImage(img, 0, 0, cw, ch);
     camLanes.forEach(function (l) { strokeLane(ctx, l, cw, ch, lw, 'rgba(255,216,74,.9)'); });
     ctx.lineWidth = lw; ctx.strokeStyle = 'rgba(255,255,255,.85)';
-    cars.forEach(function (b) { ctx.strokeRect(b[0] * cw, b[1] * ch, b[2] * cw, b[3] * ch); });
+    // only cars that stand on the marked lanes; the rest of the frame is ignored
+    results.forEach(function (r) { r.attached.forEach(function (b) { ctx.strokeRect(b[0] * cw, b[1] * ch, b[2] * cw, b[3] * ch); }); });
     var n = 0;
     results.forEach(function (r) {
       r.spots.forEach(function (b) {
