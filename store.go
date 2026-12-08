@@ -22,6 +22,9 @@ type Creds struct {
 	RefreshToken string    `json:"r"`
 	OperatorID   int       `json:"o"`
 	SavedAt      time.Time `json:"t"`
+	// Owner of a browser backup: "a" for the site owner, the resident id otherwise.
+	// A backup is only ever restored for the same owner.
+	Owner string `json:"u,omitempty"`
 }
 
 type Crypter struct{ aead cipher.AEAD }
@@ -69,10 +72,12 @@ type Store struct {
 	rdb    *redis.Client
 	crypt  *Crypter
 	loaded bool
+	key    string // redis key
+	owner  string // "a" or resident id
 }
 
 func newStore(redisURL string, crypt *Crypter) (*Store, error) {
-	s := &Store{crypt: crypt}
+	s := &Store{crypt: crypt, key: redisKey, owner: "a"}
 	if redisURL != "" {
 		opt, err := redis.ParseURL(redisURL)
 		if err != nil {
@@ -83,6 +88,16 @@ func newStore(redisURL string, crypt *Crypter) (*Store, error) {
 	return s, nil
 }
 
+// sub returns the credentials store of one resident (same Redis, own key).
+func (s *Store) sub(id string) *Store {
+	return &Store{rdb: s.rdb, crypt: s.crypt, key: redisKey + ":u:" + id, owner: id}
+}
+
+// memStore keeps credentials in memory only (a login that isn't finished yet).
+func memStore(crypt *Crypter, c *Creds) *Store {
+	return &Store{crypt: crypt, creds: c, loaded: true, owner: "-"}
+}
+
 func (s *Store) Get(ctx context.Context) *Creds {
 	s.mu.RLock()
 	c, loaded := s.creds, s.loaded
@@ -90,7 +105,7 @@ func (s *Store) Get(ctx context.Context) *Creds {
 	if c != nil || loaded || s.rdb == nil {
 		return c
 	}
-	val, err := s.rdb.Get(ctx, redisKey).Result()
+	val, err := s.rdb.Get(ctx, s.key).Result()
 	if err != nil {
 		if !errors.Is(err, redis.Nil) {
 			slog.Warn("redis get failed", "err", err)
@@ -123,7 +138,7 @@ func (s *Store) Set(ctx context.Context, c *Creds) {
 	s.mu.Unlock()
 	if s.rdb != nil {
 		plain, _ := json.Marshal(c)
-		if err := s.rdb.Set(ctx, redisKey, s.crypt.seal(plain), 0).Err(); err != nil {
+		if err := s.rdb.Set(ctx, s.key, s.crypt.seal(plain), 0).Err(); err != nil {
 			slog.Warn("redis set failed", "err", err)
 		}
 	}
@@ -134,13 +149,13 @@ func (s *Store) Clear(ctx context.Context) {
 	s.creds, s.loaded = nil, true
 	s.mu.Unlock()
 	if s.rdb != nil {
-		s.rdb.Del(ctx, redisKey)
+		s.rdb.Del(ctx, s.key)
 	}
 }
 
 // backup returns an encrypted refresh-token-only blob for the browser cookie.
 func (s *Store) backup(c *Creds) string {
-	plain, _ := json.Marshal(Creds{RefreshToken: c.RefreshToken, OperatorID: c.OperatorID, SavedAt: c.SavedAt})
+	plain, _ := json.Marshal(Creds{RefreshToken: c.RefreshToken, OperatorID: c.OperatorID, SavedAt: c.SavedAt, Owner: s.owner})
 	return s.crypt.seal(plain)
 }
 
@@ -152,6 +167,10 @@ func (s *Store) fromBackup(blob string) (*Creds, error) {
 	var c Creds
 	if err := json.Unmarshal(plain, &c); err != nil || c.RefreshToken == "" {
 		return nil, errors.New("bad backup")
+	}
+	// older backups carry no owner: they were made for the site owner only
+	if c.Owner != s.owner && !(c.Owner == "" && s.owner == "a") {
+		return nil, errors.New("backup belongs to another account")
 	}
 	return &c, nil
 }

@@ -122,6 +122,11 @@ func newDomru(base string, store *Store) *Domru {
 	}
 }
 
+// with returns a client that works with another account's credentials.
+func (d *Domru) with(s *Store) *Domru {
+	return &Domru{base: d.base, http: d.http, stream: d.stream, store: s}
+}
+
 func (d *Domru) newRequest(ctx context.Context, method, path string, body any) (*http.Request, error) {
 	var rdr io.Reader
 	if body != nil {
