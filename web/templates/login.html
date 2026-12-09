@@ -3,13 +3,17 @@
   <section class="panel">
     <h1>Вход</h1>
     {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
+    {{if .Deleted}}<div class="ok-note">Аккаунт удалён вместе со всеми данными.</div>{{end}}
     <form method="post" action="/login" class="form">
       <label class="field"><svg><use href="#i-user"/></svg>
-        <input name="username" placeholder="Логин" aria-label="Логин" autocomplete="username" value="{{.Username}}" required autofocus></label>
+        <input name="username" placeholder="Логин: телефон или номер договора" aria-label="Логин" autocomplete="username" value="{{.Username}}" required autofocus></label>
       <label class="field"><svg><use href="#i-lock"/></svg>
         <input name="password" type="password" placeholder="Пароль" aria-label="Пароль" autocomplete="current-password" required></label>
       <button class="btn red wide" type="submit">Войти</button>
     </form>
+    <div class="or"><span>или</span></div>
+    <a class="btn wide" href="/join">Войти через Дом.ру</a>
+    <p class="small-note">Первый раз здесь или забыли пароль? Войдите через свой аккаунт Дом.ру — по телефону или номеру договора. Аккаунт квартиры будет тот же.</p>
   </section>
 </div>
 {{end}}

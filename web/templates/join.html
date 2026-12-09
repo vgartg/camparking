@@ -1,0 +1,74 @@
+{{define "content"}}
+<div class="center">
+  <section class="panel">
+    {{if eq .Step "done"}}
+      <h1>Готово, {{.Name}}!</h1>
+      <p>Аккаунт создан. Сохраните данные для входа — пароль показывается один раз.</p>
+      <div class="creds">
+        <div><small>Логин</small><code>{{.Login}}</code></div>
+        <div><small>Временный пароль</small><code>{{.Password}}</code></div>
+      </div>
+      <p class="small-note">Свой пароль можно задать в «Настройках». Если забудете пароль, снова войдите через Дом.ру.</p>
+      <a class="btn red wide" href="/">К камерам</a>
+    {{else if eq .Step "profile"}}
+      <h1>Регистрация</h1>
+      <p>Дом.ру подтвердил вход. Осталось представиться соседям и владельцу сайта.</p>
+      {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
+      <form method="post" action="/join/profile" class="form">
+        <label class="field plain"><span>Имя</span>
+          <input name="name" value="{{.Name}}" maxlength="40" minlength="2" placeholder="Иван" autocomplete="given-name" required autofocus></label>
+        <fieldset class="seg"><legend>Подъезд</legend>
+          <label><input type="radio" name="entrance" value="1" {{if eq .Entrance "1"}}checked{{end}} required><span>1</span></label>
+          <label><input type="radio" name="entrance" value="2" {{if eq .Entrance "2"}}checked{{end}}><span>2</span></label>
+        </fieldset>
+        <label class="field plain"><span>Квартира</span>
+          <input name="apt" value="{{.Apt}}" type="number" min="1" max="2000" step="1" inputmode="numeric" placeholder="57" required></label>
+        <label class="check"><input type="checkbox" name="consent" value="yes" required>
+          <span>Даю <a href="/consent" target="_blank">согласие на обработку персональных данных</a> и ознакомлен(а) с <a href="/privacy" target="_blank">политикой обработки</a></span></label>
+        <button class="btn red wide">Создать аккаунт</button>
+      </form>
+    {{else}}
+      <h1>Вход через Дом.ру</h1>
+      {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
+      {{if eq .Step "start"}}
+        <p>Подходит тот же номер телефона, что в приложении «Мой Дом.ру». Сайт видит только камеры и двери вашего договора.</p>
+        <form method="post" action="/join/phone" class="form">
+          <label class="field"><svg><use href="#i-phone"/></svg>
+            <input name="phone" type="tel" placeholder="Номер телефона" aria-label="Номер телефона" autocomplete="tel" required autofocus></label>
+          <button class="btn red wide">Получить код</button>
+        </form>
+        <details class="alt">
+          <summary>Войти по номеру договора</summary>
+          <form method="post" action="/join/password" class="form">
+            <label class="field"><svg><use href="#i-hash"/></svg>
+              <input name="login" placeholder="Номер договора" aria-label="Номер договора" required></label>
+            <label class="field"><svg><use href="#i-lock"/></svg>
+              <input name="password" type="password" placeholder="Пароль от личного кабинета" aria-label="Пароль" required></label>
+            <button class="btn red wide">Войти</button>
+          </form>
+        </details>
+      {{else if eq .Step "accounts"}}
+        <p>Выберите договор — на {{.Phone}} придёт SMS от Дом.ру.</p>
+        <form method="post" action="/join/account" class="form">
+          {{range $i, $a := .Accounts}}
+            <label class="choice"><input type="radio" name="account" value="{{$i}}" {{if eq $i 0}}checked{{end}}>
+              <span>{{if $a.Address}}{{$a.Address}}{{else}}Договор {{$a.AccountID}}{{end}}</span></label>
+          {{end}}
+          <button class="btn red wide">Отправить код</button>
+        </form>
+      {{else if eq .Step "sms"}}
+        <p>Код отправлен на {{.Phone}}</p>
+        <form method="post" action="/join/sms" class="form">
+          <label class="field"><svg><use href="#i-key"/></svg>
+            <input name="code" inputmode="numeric" placeholder="Код из SMS" aria-label="Код из SMS" autocomplete="one-time-code" maxlength="8" required autofocus></label>
+          <button class="btn red wide">Подтвердить</button>
+        </form>
+      {{end}}
+      <div class="links">
+        {{if ne .Step "start"}}<a href="/join">Начать заново</a>{{end}}
+        <a href="/login">Вход по логину и паролю</a>
+      </div>
+    {{end}}
+  </section>
+</div>
+{{end}}
