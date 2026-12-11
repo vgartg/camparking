@@ -1,0 +1,46 @@
+{{define "content"}}
+{{template "nav" .}}
+<section class="acc">
+  <h1>Настройки</h1>
+  <p class="muted">Логин для входа: <b>{{.Me.Login}}</b>. Войти можно и через Дом.ру — по телефону или номеру договора.</p>
+
+  <div class="acc-grid">
+    <form class="acc-card" method="post" action="/account/profile">
+      <h2>Профиль</h2>
+      {{if .ProfileError}}<div class="error">{{.ProfileError}}</div>{{end}}
+      <label class="field plain"><span>Имя</span><input name="name" value="{{.Me.Name}}" maxlength="40" required></label>
+      <fieldset class="seg"><legend>Подъезд</legend>
+        <label><input type="radio" name="entrance" value="1" {{if eq .Me.Entrance 1}}checked{{end}}><span>1</span></label>
+        <label><input type="radio" name="entrance" value="2" {{if eq .Me.Entrance 2}}checked{{end}}><span>2</span></label>
+      </fieldset>
+      <label class="field plain"><span>Квартира</span><input name="apt" type="number" min="1" max="2000" value="{{.Me.Apt}}" required></label>
+      <button class="btn red">Сохранить</button>
+    </form>
+
+    <form class="acc-card" method="post" action="/account/password" id="password">
+      <h2>Пароль</h2>
+      {{if .PasswordError}}<div class="error">{{.PasswordError}}</div>{{end}}
+      {{if .NeedOld}}<label class="field plain"><span>Текущий пароль</span><input name="old" type="password" autocomplete="current-password" required></label>{{end}}
+      <label class="field plain"><span>Новый пароль</span><input name="new" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+      <label class="field plain"><span>Ещё раз</span><input name="again" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+      <p class="small-note">Не короче 8 символов. На других устройствах после смены пароля нужно будет войти заново.</p>
+      <button class="btn red">Сменить пароль</button>
+    </form>
+  </div>
+
+  <div class="acc-grid">
+    <form class="acc-card" method="post" action="/logout">
+      <h2>Выход</h2>
+      <p class="small-note">Выйти на этом устройстве.</p>
+      <button class="btn">Выйти</button>
+    </form>
+    <form class="acc-card danger-zone" method="post" action="/account/delete">
+      <h2>Удалить аккаунт</h2>
+      {{if .DeleteError}}<div class="error">{{.DeleteError}}</div>{{end}}
+      <p class="small-note">Удалятся профиль, настройки камер и вход в Дом.ру на этом сайте. Это отзыв согласия на обработку данных. Отменить нельзя.</p>
+      <label class="field plain"><span>Введите УДАЛИТЬ</span><input name="confirm" autocomplete="off" required></label>
+      <button class="btn danger-btn">Удалить навсегда</button>
+    </form>
+  </div>
+</section>
+{{end}}
