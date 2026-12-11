@@ -5,6 +5,9 @@
     <a class="tab{{if eq .Nav "home"}} active{{end}}" href="/">Камеры</a>
     <a class="tab{{if eq .Nav "parking"}} active{{end}}" href="/parking">Парковка</a>
     {{if .Admin}}<a class="tab{{if eq .Nav "admin"}} active{{end}}" href="/admin">Жители</a>{{end}}
+    {{if .Resident}}<a class="tab{{if eq .Nav "account"}} active{{end}}" href="/account">Настройки</a>{{end}}
   </nav>
 </header>
+{{if and .Resident .Greeting (eq .Nav "home")}}<p class="hello">Здравствуйте, {{.Greeting}}!</p>{{end}}
+{{if and .Resident .TempPW (ne .Nav "account")}}<div class="notice">У вас временный пароль от сайта. <a href="/account#password">Задайте свой</a>, чтобы входить по логину без Дом.ру.</div>{{end}}
 {{end}}
