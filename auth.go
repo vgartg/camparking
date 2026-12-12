@@ -92,19 +92,23 @@ func constantEqual(a, b string) bool {
 
 // ---------- brute-force limiter ----------
 
-// Limiter blocks an IP after perIP failures and everyone after global failures
-// inside window. The global cap can't be bypassed by spoofing headers.
+// Limiter blocks an IP after perIP failures, a login after perLogin failures
+// and everyone after global failures inside window. The global cap is high
+// enough that a stranger can't lock the owner out, but stops mass guessing.
 type Limiter struct {
-	mu      sync.Mutex
-	window  time.Duration
-	perIP   int
-	global  int
-	byIP    map[string][]time.Time
-	allFail []time.Time
+	mu       sync.Mutex
+	window   time.Duration
+	perIP    int
+	perLogin int
+	global   int
+	byIP     map[string][]time.Time
+	byLogin  map[string][]time.Time
+	allFail  []time.Time
 }
 
 func newLimiter() *Limiter {
-	return &Limiter{window: 15 * time.Minute, perIP: 5, global: 15, byIP: map[string][]time.Time{}}
+	return &Limiter{window: 15 * time.Minute, perIP: 5, perLogin: 10, global: 100,
+		byIP: map[string][]time.Time{}, byLogin: map[string][]time.Time{}}
 }
 
 func prune(ts []time.Time, cutoff time.Time) []time.Time {
@@ -115,29 +119,44 @@ func prune(ts []time.Time, cutoff time.Time) []time.Time {
 	return ts[i:]
 }
 
-func (l *Limiter) allowed(ip string, now time.Time) bool {
+func (l *Limiter) allowed(ip, login string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cutoff := now.Add(-l.window)
 	l.allFail = prune(l.allFail, cutoff)
-	l.byIP[ip] = prune(l.byIP[ip], cutoff)
-	if len(l.byIP[ip]) == 0 {
-		delete(l.byIP, ip)
+	for _, m := range []map[string][]time.Time{l.byIP, l.byLogin} {
+		for k, v := range m {
+			if v = prune(v, cutoff); len(v) == 0 {
+				delete(m, k)
+			} else {
+				m[k] = v
+			}
+		}
 	}
-	return len(l.allFail) < l.global && len(l.byIP[ip]) < l.perIP
+	return len(l.allFail) < l.global && len(l.byIP[ip]) < l.perIP && len(l.byLogin[login]) < l.perLogin
 }
 
-func (l *Limiter) fail(ip string, now time.Time) {
+func (l *Limiter) fail(ip, login string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.allFail = append(l.allFail, now)
 	l.byIP[ip] = append(l.byIP[ip], now)
+	l.byLogin[login] = append(l.byLogin[login], now)
 }
+
+// trustedHops is how many proxies append to X-Forwarded-For in front of the app.
+// On Render: Cloudflare adds the visitor's address, then Render adds Cloudflare's
+// and its own internal one. Entries before that can be made up by the visitor.
+const trustedHops = 3
 
 func clientIP(r *http.Request) string {
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		first, _, _ := strings.Cut(xff, ",")
-		return strings.TrimSpace(first)
+		parts := strings.Split(xff, ",")
+		i := len(parts) - trustedHops
+		if i < 0 {
+			i = 0
+		}
+		return strings.TrimSpace(parts[i])
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -149,10 +168,13 @@ func clientIP(r *http.Request) string {
 // ---------- who is asking ----------
 
 type Principal struct {
-	Admin bool
-	ID    string
-	Login string
-	Name  string
+	Admin    bool
+	ID       string
+	Login    string
+	Name     string
+	Entrance int
+	TempPW   bool
+	ViaDomru bool // signed in through Dom.ru: may set a password without the old one
 }
 
 func (p Principal) Display() string {

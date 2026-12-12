@@ -2,13 +2,20 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
+
+//go:embed VERSION
+var versionFile string
+
+func appVersion() string { return strings.TrimSpace(versionFile) }
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, nil)))
