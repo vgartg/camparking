@@ -2,30 +2,31 @@
 {{template "nav" .}}
 
 <section class="adm">
-  <div class="adm-head">
-    <div>
-      <h1>Жители</h1>
-      <p class="muted">Жители видят камеры, которые показаны у вас на главной, и вкладку парковки. Открывать дверь, менять камеры и разметку они не могут. Живое видео у жителей ограничено: одновременно 3 потока, сеанс 3 минуты, общий дневной лимит.</p>
-    </div>
-  </div>
-
-  <form class="adm-new" id="adm-new">
-    <label class="field"><span>Логин</span><input name="login" required minlength="3" maxlength="32" pattern="[a-zA-Z0-9._\-]+" placeholder="kv57" autocomplete="off"></label>
-    <label class="field"><span>Имя или квартира</span><input name="name" maxlength="60" placeholder="Кв. 57, Иван" autocomplete="off"></label>
-    <button class="btn red" type="submit"><svg><use href="#i-plus"/></svg><span>Создать</span></button>
-  </form>
-
-  <div id="adm-secret" class="adm-secret" hidden>
-    <div><b>Данные для входа</b> — пароль показывается один раз, передайте его жителю лично.</div>
-    <div class="adm-secret-row"><code id="adm-secret-text"></code><button class="btn small js-copy">Скопировать</button></div>
+  <div>
+    <h1>Жители</h1>
+    <p class="muted">Жители регистрируются сами через свой аккаунт Дом.ру и видят только камеры и двери своего договора, плюс общую парковку. Зарегистрироваться можно, только если в договоре есть камеры этого дома. Живое видео у жителей ограничено: до 3 потоков одновременно, сеанс 3 минуты, общий лимит на день.</p>
   </div>
 
   <div class="adm-stats" id="adm-stats"></div>
 
-  <table class="adm-table">
-    <thead><tr><th>Логин</th><th>Имя</th><th>Был на сайте</th><th></th></tr></thead>
-    <tbody id="adm-list"><tr><td colspan="4" class="muted">Загрузка…</td></tr></tbody>
-  </table>
+  <div class="adm-table-wrap">
+    <table class="adm-table">
+      <thead><tr><th>Имя</th><th>Подъезд</th><th>Кв.</th><th>Логин</th><th>Был на сайте</th><th>Трафик за месяц</th><th></th></tr></thead>
+      <tbody id="adm-list"><tr><td colspan="7" class="muted">Загрузка…</td></tr></tbody>
+    </table>
+  </div>
+
+  <div>
+    <h2>Камеры по подъездам</h2>
+    <p class="muted">Что новым жителям скрыть по умолчанию. Остальные камеры видны всем. Каждый потом может настроить вид под себя.</p>
+  </div>
+  <div class="adm-table-wrap">
+    <table class="adm-table adm-cams">
+      <thead><tr><th>Камера</th><th>Скрыть для 1 подъезда</th><th>Скрыть для 2 подъезда</th></tr></thead>
+      <tbody id="adm-cams"></tbody>
+    </table>
+  </div>
+  <div><button class="btn red small js-save-ent">Сохранить</button></div>
 </section>
 
 <div id="toast" class="toast" hidden></div>

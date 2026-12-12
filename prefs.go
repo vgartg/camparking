@@ -28,6 +28,9 @@ type Prefs struct {
 	ParkingCams []string `json:"pc,omitempty"`
 	// ParkingLanes are the lines where cars stand (curbs, rows) on those cameras.
 	ParkingLanes []ParkingLane `json:"pl,omitempty"`
+	// Entrance1/2: camera ids hidden by default for residents of that entrance.
+	Entrance1 []int `json:"e1,omitempty"`
+	Entrance2 []int `json:"e2,omitempty"`
 }
 
 // ParkingLane is a polyline (frame fractions, left to right) along the wheels of
@@ -48,8 +51,15 @@ const (
 )
 
 func (p *Prefs) validate() error {
-	if len(p.Order) > 200 || len(p.Hidden) > 200 || len(p.Names) > 200 || len(p.ParkingCams) > 40 {
+	if len(p.Order) > 200 || len(p.Hidden) > 200 || len(p.Names) > 200 || len(p.ParkingCams) > 40 || len(p.Entrance1) > 100 || len(p.Entrance2) > 100 {
 		return errors.New("слишком много элементов")
+	}
+	for _, list := range [][]string{p.Order, p.Hidden, {p.Main}} {
+		for _, k := range list {
+			if len(k) > 40 {
+				return errors.New("слишком длинный ключ камеры")
+			}
+		}
 	}
 	for k, v := range p.Names {
 		v = strings.TrimSpace(v)
@@ -120,7 +130,8 @@ func (s *PrefsStore) Get(ctx context.Context) Prefs {
 }
 
 func (p Prefs) isEmpty() bool {
-	return len(p.Order) == 0 && len(p.Hidden) == 0 && len(p.Names) == 0 && p.Main == "" && len(p.ParkingCams) == 0 && len(p.ParkingLanes) == 0
+	return len(p.Order) == 0 && len(p.Hidden) == 0 && len(p.Names) == 0 && p.Main == "" && len(p.ParkingCams) == 0 &&
+		len(p.ParkingLanes) == 0 && len(p.Entrance1) == 0 && len(p.Entrance2) == 0
 }
 
 func (s *PrefsStore) empty(ctx context.Context) bool { return s.Get(ctx).isEmpty() }

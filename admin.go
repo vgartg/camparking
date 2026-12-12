@@ -3,78 +3,96 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"time"
 )
 
-// ---------- owner's admin page: residents, limits, traffic ----------
+// ---------- owner's page: residents, entrances, limits, traffic ----------
 
 func (a *App) adminPage(w http.ResponseWriter, r *http.Request) {
-	a.render(w, "admin", map[string]any{"Nav": "admin", "Admin": true})
+	a.render(w, "admin", a.pageData(r, "admin", map[string]any{}))
 }
 
 type residentView struct {
 	ID       string `json:"id"`
-	Login    string `json:"login"`
 	Name     string `json:"name"`
+	Entrance int    `json:"entrance"`
+	Apt      int    `json:"apt"`
+	Login    string `json:"login"`
 	Created  int64  `json:"created"`
 	Disabled bool   `json:"disabled"`
 	LastSeen int64  `json:"last_seen,omitempty"`
+	Traffic  int64  `json:"traffic"`
+}
+
+type entranceCam struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+	E1   bool   `json:"e1"`
+	E2   bool   `json:"e2"`
 }
 
 func (a *App) apiAdminState(w http.ResponseWriter, r *http.Request) {
-	list, _ := a.users.List(r.Context())
-	a.seenMu.Lock()
+	ctx := r.Context()
+	list, _ := a.users.List(ctx)
+	seen, traffic := a.lastSeen(ctx), a.traffic.Users(ctx)
 	views := make([]residentView, 0, len(list))
 	for _, u := range list {
-		v := residentView{ID: u.ID, Login: u.Login, Name: u.Name, Created: u.Created, Disabled: u.Disabled}
-		if t, ok := a.seen[u.ID]; ok {
-			v.LastSeen = t.Unix()
-		}
-		views = append(views, v)
+		views = append(views, residentView{ID: u.ID, Name: u.Name, Entrance: u.Entrance, Apt: u.Apt, Login: maskLogin(u.Login),
+			Created: u.Created, Disabled: u.Disabled, LastSeen: seen[u.ID], Traffic: traffic[u.ID]})
 	}
-	a.seenMu.Unlock()
+	prefs := a.prefs.Get(ctx)
+	var cams []entranceCam
+	if doors, cs, err := a.devices(ctx, false); err == nil {
+		for _, it := range buildItems(doors, cs, prefs) {
+			if it.CameraID == 0 {
+				continue
+			}
+			cams = append(cams, entranceCam{ID: it.CameraID, Name: it.Name,
+				E1: slices.Contains(prefs.Entrance1, it.CameraID), E2: slices.Contains(prefs.Entrance2, it.CameraID)})
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"residents": views,
-		"backup":    a.users.Backup(r.Context()),
+		"cameras":   cams,
+		"backup":    a.users.Backup(ctx),
 		"live":      a.gate.Stats(),
-		"traffic":   a.traffic.Month(r.Context()),
-		"parking":   a.parking.state(r.Context(), false),
+		"traffic":   a.traffic.Month(ctx),
 		"now":       time.Now().Unix(),
 	})
 }
 
-func (a *App) apiAdminCreate(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Login string `json:"login"`
-		Name  string `json:"name"`
+// maskLogin hides most of a phone or contract number on the owner's screen.
+func maskLogin(l string) string {
+	r := []rune(l)
+	if len(r) <= 4 {
+		return l
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверный запрос"})
-		return
+	out := make([]rune, len(r))
+	for i, c := range r {
+		if i < 2 || i >= len(r)-2 || c == '+' {
+			out[i] = c
+		} else {
+			out[i] = '•'
+		}
 	}
-	res, pw, err := a.users.Create(r.Context(), req.Login, req.Name, a.cfg.Username)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"login": res.Login, "password": pw, "backup": a.users.Backup(r.Context())})
+	return string(out)
 }
 
 func (a *App) apiAdminAction(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	id, action := r.PathValue("id"), r.PathValue("action")
 	var err error
-	out := map[string]any{}
 	switch action {
-	case "reset":
-		var pw string
-		pw, err = a.users.ResetPassword(r.Context(), id)
-		out["password"] = pw
-	case "disable":
-		err = a.users.SetDisabled(r.Context(), id, true)
-	case "enable":
-		err = a.users.SetDisabled(r.Context(), id, false)
+	case "block":
+		_, err = a.users.SetDisabled(ctx, id, true)
+	case "unblock":
+		_, err = a.users.SetDisabled(ctx, id, false)
 	case "delete":
-		err = a.users.Delete(r.Context(), id)
+		if err = a.users.Delete(ctx, id); err == nil {
+			a.forgetAccount(ctx, id)
+			a.traffic.Forget(id)
+		}
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown action"})
 		return
@@ -83,8 +101,24 @@ func (a *App) apiAdminAction(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	out["backup"] = a.users.Backup(r.Context())
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, map[string]any{"backup": a.users.Backup(ctx)})
+}
+
+// apiAdminEntrances sets which cameras are hidden by default for each entrance.
+func (a *App) apiAdminEntrances(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		E1 []int `json:"e1"`
+		E2 []int `json:"e2"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil || len(req.E1) > 100 || len(req.E2) > 100 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверный запрос"})
+		return
+	}
+	p := a.prefs.Get(r.Context())
+	p.Entrance1, p.Entrance2 = req.E1, req.E2
+	a.prefs.Set(r.Context(), p)
+	a.setPrefsCookie(w, p)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // apiAdminRestore brings residents back after the free Key Value lost its data.
@@ -92,7 +126,7 @@ func (a *App) apiAdminRestore(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Blob string `json:"blob"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверный запрос"})
 		return
 	}

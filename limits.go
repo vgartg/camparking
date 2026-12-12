@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -147,7 +148,9 @@ func (g *StreamGate) Stats() GateStats {
 type Traffic struct {
 	counters [4]atomic.Int64 // stream admin, stream residents, snapshots admin, snapshots residents
 	store    *Store
-	month    atomic.Value
+
+	mu     sync.Mutex
+	byUser map[string]int64 // unflushed bytes per resident
 }
 
 const (
@@ -161,7 +164,28 @@ var trafficFields = [4]string{"stream_admin", "stream_res", "snap_admin", "snap_
 
 func (t *Traffic) Add(kind int, n int) { t.counters[kind].Add(int64(n)) }
 
-func monthKey() string { return "domofon:traffic:" + time.Now().In(moscow).Format("2006-01") }
+func (t *Traffic) AddUser(id string, n int) {
+	t.mu.Lock()
+	if t.byUser == nil {
+		t.byUser = map[string]int64{}
+	}
+	t.byUser[id] += int64(n)
+	t.mu.Unlock()
+}
+
+func (t *Traffic) Forget(id string) {
+	t.mu.Lock()
+	delete(t.byUser, id)
+	t.mu.Unlock()
+	if t.store.rdb != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		t.store.rdb.HDel(ctx, userMonthKey(), id)
+	}
+}
+
+func monthKey() string     { return "domofon:traffic:" + time.Now().In(moscow).Format("2006-01") }
+func userMonthKey() string { return "domofon:traffic:u:" + time.Now().In(moscow).Format("2006-01") }
 
 // Run flushes counters to Redis every minute so totals survive restarts.
 func (t *Traffic) Run(ctx context.Context) {
@@ -195,6 +219,93 @@ func (t *Traffic) flush() {
 		}
 	}
 	t.store.rdb.Expire(ctx, key, 70*24*time.Hour)
+	t.mu.Lock()
+	pending := t.byUser
+	t.byUser = map[string]int64{}
+	t.mu.Unlock()
+	ukey := userMonthKey()
+	for id, n := range pending {
+		if err := t.store.rdb.HIncrBy(ctx, ukey, id, n).Err(); err != nil {
+			t.AddUser(id, int(n))
+		}
+	}
+	t.store.rdb.Expire(ctx, ukey, 70*24*time.Hour)
+}
+
+// Users returns bytes sent this month per resident.
+func (t *Traffic) Users(ctx context.Context) map[string]int64 {
+	out := map[string]int64{}
+	if t.store.rdb != nil {
+		if vals, err := t.store.rdb.HGetAll(ctx, userMonthKey()).Result(); err == nil {
+			for k, v := range vals {
+				n, _ := strconv.ParseInt(v, 10, 64)
+				out[k] = n
+			}
+		}
+	}
+	t.mu.Lock()
+	for k, v := range t.byUser {
+		out[k] += v
+	}
+	t.mu.Unlock()
+	return out
+}
+
+// countTraffic records bytes sent to someone (overall and per resident).
+func (a *App) countTraffic(pr Principal, stream bool, n int) {
+	switch {
+	case pr.Admin && stream:
+		a.traffic.Add(trStreamAdmin, n)
+	case pr.Admin:
+		a.traffic.Add(trSnapAdmin, n)
+	case stream:
+		a.traffic.Add(trStreamRes, n)
+	default:
+		a.traffic.Add(trSnapRes, n)
+	}
+	if !pr.Admin {
+		a.traffic.AddUser(pr.ID, n)
+	}
+}
+
+// ---------- last visit of residents ----------
+
+const seenRedisKey = "domofon:seen"
+
+func (a *App) markSeen(id string) {
+	now := time.Now()
+	a.seenMu.Lock()
+	a.seen[id] = now
+	save := now.Sub(a.seenSave[id]) > 5*time.Minute
+	if save {
+		a.seenSave[id] = now
+	}
+	a.seenMu.Unlock()
+	if save && a.store.rdb != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			a.store.rdb.HSet(ctx, seenRedisKey, id, now.Unix())
+		}()
+	}
+}
+
+func (a *App) lastSeen(ctx context.Context) map[string]int64 {
+	out := map[string]int64{}
+	if a.store.rdb != nil {
+		if vals, err := a.store.rdb.HGetAll(ctx, seenRedisKey).Result(); err == nil {
+			for k, v := range vals {
+				n, _ := strconv.ParseInt(v, 10, 64)
+				out[k] = n
+			}
+		}
+	}
+	a.seenMu.Lock()
+	for k, t := range a.seen {
+		out[k] = max(out[k], t.Unix())
+	}
+	a.seenMu.Unlock()
+	return out
 }
 
 // Month returns bytes sent this month per kind (Redis totals plus unflushed).

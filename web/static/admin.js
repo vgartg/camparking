@@ -12,61 +12,65 @@
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'ошибка'); return j; }); });
   }
   function keepBackup(b) { if (b) try { localStorage.setItem(BACKUP_KEY, b); } catch (e) {} }
-  function mb(n) { return n >= 1e9 ? (n / 1e9).toFixed(1) + ' ГБ' : Math.round(n / 1e6) + ' МБ'; }
+  function mb(n) { return n >= 1e9 ? (n / 1e9).toFixed(1) + ' ГБ' : (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' МБ'; }
   function when(unix, now) {
     if (!unix) return '—';
     var s = now - unix;
-    if (s < 120) return 'сейчас';
+    if (s < 300) return 'сейчас';
     if (s < 3600) return Math.round(s / 60) + ' мин назад';
     return new Date(unix * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   }
-  function showSecret(login, pw) {
-    $('adm-secret-text').textContent = 'Сайт: ' + location.origin + '\nЛогин: ' + login + '\nПароль: ' + pw;
-    $('adm-secret').hidden = false;
-  }
-  document.querySelector('.js-copy').addEventListener('click', function () {
-    navigator.clipboard.writeText($('adm-secret-text').textContent).then(function () { toast('Скопировано'); });
-  });
+  function cell(tr, text, cls) { var td = document.createElement('td'); td.textContent = text; if (cls) td.className = cls; tr.appendChild(td); return td; }
 
   function render(st) {
     keepBackup(st.backup);
     var t = st.traffic || {}, total = 0;
     Object.keys(t).forEach(function (k) { total += t[k]; });
-    var live = st.live;
+    var live = st.live, active = st.residents.filter(function (u) { return !u.disabled; }).length;
     $('adm-stats').innerHTML = '';
     [
+      ['Жителей', active + (st.residents.length > active ? ' (+' + (st.residents.length - active) + ' заблок.)' : '')],
       ['Видео жителей сейчас', live.active + ' из ' + live.max],
       ['Видео жителей сегодня', Math.round(live.used_min) + ' из ' + Math.round(live.budget_min) + ' мин'],
       ['Трафик за месяц', mb(total) + ' из ~100 ГБ'],
-      ['Из них жители', mb((t.stream_res || 0) + (t.snap_res || 0))],
     ].forEach(function (x) {
       var d = document.createElement('div'); d.className = 'adm-stat';
       d.innerHTML = '<small></small><b></b>'; d.querySelector('small').textContent = x[0]; d.querySelector('b').textContent = x[1];
       $('adm-stats').appendChild(d);
     });
+
     var tb = $('adm-list'); tb.innerHTML = '';
-    if (!st.residents.length) { tb.innerHTML = '<tr><td colspan="4" class="muted">Пока никого. Создайте аккаунт выше.</td></tr>'; return; }
+    if (!st.residents.length) { tb.innerHTML = '<tr><td colspan="7" class="muted">Пока никто не зарегистрировался. Дайте соседям ссылку на сайт — вход через Дом.ру.</td></tr>'; }
     st.residents.forEach(function (u) {
       var tr = document.createElement('tr'); if (u.disabled) tr.className = 'off';
-      tr.innerHTML = '<td class="mono"></td><td></td><td></td><td class="adm-actions"></td>';
-      tr.children[0].textContent = u.login; tr.children[1].textContent = u.name || '—'; tr.children[2].textContent = when(u.last_seen, st.now);
-      var acts = tr.children[3];
+      cell(tr, u.name + (u.disabled ? ' · заблокирован' : ''));
+      cell(tr, u.entrance); cell(tr, u.apt); cell(tr, u.login, 'mono');
+      cell(tr, when(u.last_seen, st.now)); cell(tr, mb(u.traffic || 0));
+      var acts = cell(tr, '', 'adm-actions');
       function btn(label, action, cls) {
         var b = document.createElement('button'); b.className = 'btn small ' + (cls || 'flat'); b.textContent = label;
         b.addEventListener('click', function () {
           if (action === 'delete' && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Точно удалить?'; return; }
-          post('/api/admin/residents/' + encodeURIComponent(u.id) + '/' + action).then(function (j) {
-            keepBackup(j.backup);
-            if (j.password) showSecret(u.login, j.password);
-            load();
-          }).catch(function (e) { toast(e.message, true); });
+          post('/api/admin/residents/' + encodeURIComponent(u.id) + '/' + action).then(function (j) { keepBackup(j.backup); load(); })
+            .catch(function (e) { toast(e.message, true); });
         });
         acts.appendChild(b);
       }
-      btn('Новый пароль', 'reset');
-      btn(u.disabled ? 'Включить' : 'Отключить', u.disabled ? 'enable' : 'disable');
+      btn(u.disabled ? 'Разблокировать' : 'Заблокировать', u.disabled ? 'unblock' : 'block');
       btn('Удалить', 'delete', 'flat danger');
       tb.appendChild(tr);
+    });
+
+    var cb = $('adm-cams'); cb.innerHTML = '';
+    (st.cameras || []).forEach(function (c) {
+      var tr = document.createElement('tr');
+      cell(tr, c.name);
+      ['e1', 'e2'].forEach(function (k) {
+        var td = cell(tr, ''), box = document.createElement('input');
+        box.type = 'checkbox'; box.checked = c[k]; box.dataset.cam = c.id; box.dataset.ent = k;
+        td.appendChild(box);
+      });
+      cb.appendChild(tr);
     });
   }
 
@@ -75,12 +79,10 @@
       .catch(function (e) { toast('Не загрузилось: ' + e.message, true); });
   }
 
-  $('adm-new').addEventListener('submit', function (e) {
-    e.preventDefault();
-    var f = e.target;
-    post('/api/admin/residents', { login: f.login.value, name: f.name.value }).then(function (j) {
-      keepBackup(j.backup); showSecret(j.login, j.password); f.reset(); load();
-    }).catch(function (err) { toast(err.message, true); });
+  document.querySelector('.js-save-ent').addEventListener('click', function () {
+    var body = { e1: [], e2: [] };
+    document.querySelectorAll('#adm-cams input:checked').forEach(function (b) { body[b.dataset.ent].push(+b.dataset.cam); });
+    post('/api/admin/entrances', body).then(function () { toast('Сохранено'); }).catch(function (e) { toast(e.message, true); });
   });
 
   // The free Key Value can forget the list on restart: hand back the signed copy kept here.
