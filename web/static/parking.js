@@ -27,12 +27,7 @@
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function median(a) { var s = a.slice().sort(function (x, y) { return x - y; }); return s[s.length >> 1]; }
   function snapURL(c) {
-    var p = new URLSearchParams();
-    if (c.place) p.set('place', c.place);
-    if (c.door) p.set('door', c.door);
-    if (c.camera) p.set('camera', c.camera);
-    p.set('hd', '1'); p.set('t', Date.now());
-    return '/api/snapshot?' + p.toString();
+    return '/api/parking/frame/' + encodeURIComponent(c.key) + '?t=' + Date.now();
   }
   function loadImageOnce(url) {
     return new Promise(function (resolve, reject) {

@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,8 +54,14 @@ type App struct {
 	devDoors []Door
 	devCams  []Camera
 
-	seenMu sync.Mutex
-	seen   map[string]time.Time
+	seenMu   sync.Mutex
+	seen     map[string]time.Time
+	seenSave map[string]time.Time
+
+	accMu    sync.Mutex
+	accounts map[string]*account
+	joins    *joins
+	win      *Window
 }
 
 type pendingLogin struct {
@@ -91,9 +98,13 @@ func newApp(cfg Config) (*App, error) {
 		traffic:   &Traffic{store: store},
 		parking:   &ParkingShared{store: store},
 		seen:      map[string]time.Time{},
+		seenSave:  map[string]time.Time{},
+		accounts:  map[string]*account{},
+		joins:     &joins{m: map[string]*joinState{}},
+		win:       &Window{},
 	}
-	for _, p := range []string{"login", "setup", "home", "parking", "admin"} {
-		t, err := template.New("").Funcs(template.FuncMap{"asset": assetURL}).ParseFS(templateFS, "web/templates/layout.html", "web/templates/nav.html", "web/templates/"+p+".html")
+	for _, p := range []string{"login", "setup", "home", "parking", "admin", "join", "account", "privacy", "consent"} {
+		t, err := template.New("").Funcs(template.FuncMap{"asset": assetURL, "version": appVersion, "year": func() int { return time.Now().In(moscow).Year() }}).ParseFS(templateFS, "web/templates/layout.html", "web/templates/nav.html", "web/templates/"+p+".html")
 		if err != nil {
 			return nil, err
 		}
@@ -127,8 +138,25 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /login", a.loginPage)
 	mux.HandleFunc("POST /login", a.loginSubmit)
+	mux.HandleFunc("GET /privacy", a.staticPage("privacy"))
+	mux.HandleFunc("GET /consent", a.staticPage("consent"))
+	mux.HandleFunc("GET /join", a.joinPage)
+	mux.Handle("POST /join/phone", a.public(a.joinPhone))
+	mux.Handle("POST /join/account", a.public(a.joinAccount))
+	mux.Handle("POST /join/sms", a.public(a.joinSMS))
+	mux.Handle("POST /join/password", a.public(a.joinPassword))
+	mux.HandleFunc("GET /join/profile", a.joinProfilePage)
+	mux.Handle("POST /join/profile", a.public(a.joinProfile))
 
 	mux.Handle("POST /logout", a.auth(a.logout))
+	mux.Handle("GET /account", a.resident(a.accountPage))
+	mux.Handle("POST /account/profile", a.resident(a.accountProfile))
+	mux.Handle("POST /account/password", a.resident(a.accountPassword))
+	mux.Handle("POST /account/delete", a.resident(a.accountDelete))
+	mux.Handle("POST /api/open", a.auth(a.apiOpen))
+	mux.Handle("GET /api/prefs", a.auth(a.apiPrefsGet))
+	mux.Handle("POST /api/prefs", a.auth(a.apiPrefsSave))
+	mux.Handle("GET /api/parking/frame/{key}", a.auth(a.apiParkingFrame))
 	mux.Handle("GET /{$}", a.auth(a.home))
 	mux.Handle("GET /parking", a.auth(a.parkingPage))
 	mux.Handle("GET /api/snapshot", a.auth(a.apiSnapshot))
@@ -145,14 +173,11 @@ func (a *App) routes() http.Handler {
 	mux.Handle("POST /setup/sms", a.admin(a.setupSMS))
 	mux.Handle("POST /setup/password", a.admin(a.setupPassword))
 	mux.Handle("POST /setup/forget", a.admin(a.setupForget))
-	mux.Handle("POST /api/open", a.admin(a.apiOpen))
 	mux.Handle("GET /api/diag", a.admin(a.apiDiag))
 	mux.Handle("GET /api/diag/stream/{camera}", a.admin(a.apiDiagStream))
-	mux.Handle("GET /api/prefs", a.admin(a.apiPrefsGet))
-	mux.Handle("POST /api/prefs", a.admin(a.apiPrefsSave))
 	mux.Handle("GET /admin", a.admin(a.adminPage))
 	mux.Handle("GET /api/admin/state", a.admin(a.apiAdminState))
-	mux.Handle("POST /api/admin/residents", a.admin(a.apiAdminCreate))
+	mux.Handle("POST /api/admin/entrances", a.admin(a.apiAdminEntrances))
 	mux.Handle("POST /api/admin/residents/{id}/{action}", a.admin(a.apiAdminAction))
 	mux.Handle("POST /api/admin/restore", a.admin(a.apiAdminRestore))
 	return securityHeaders(mux)
@@ -168,6 +193,18 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		h.Set("X-Robots-Tag", "noindex, nofollow")
 		next.ServeHTTP(w, r)
+	})
+}
+
+// public: state-changing requests without a session must still come from our own origin.
+func (a *App) public(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !sameOrigin(r) {
+			http.Error(w, "bad origin", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		next(w, r)
 	})
 }
 
@@ -192,9 +229,8 @@ func (a *App) auth(next http.HandlerFunc) http.Handler {
 			a.restoreFromBackup(r)
 			a.restorePrefs(r)
 		} else {
-			a.seenMu.Lock()
-			a.seen[pr.ID] = time.Now()
-			a.seenMu.Unlock()
+			a.restoreResident(r, pr.ID)
+			a.markSeen(pr.ID)
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		next(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, pr)))
@@ -216,8 +252,24 @@ func (a *App) admin(next http.HandlerFunc) http.Handler {
 	})
 }
 
+// resident is auth plus "residents only" (the owner has no resident account).
+func (a *App) resident(next http.HandlerFunc) http.Handler {
+	return a.auth(func(w http.ResponseWriter, r *http.Request) {
+		if principalFrom(r).Admin {
+			if r.Method != http.MethodGet {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			http.Redirect(w, r, "/admin", http.StatusSeeOther)
+			return
+		}
+		next(w, r)
+	})
+}
+
 // resolve turns the session cookie into a principal; residents must still exist,
-// be enabled and carry the current account version (password resets log out).
+// be enabled and carry the current account version (a new password or a block
+// signs them out everywhere).
 func (a *App) resolve(r *http.Request) (Principal, bool) {
 	subj, ok := a.sessions.subject(r)
 	if !ok {
@@ -227,14 +279,20 @@ func (a *App) resolve(r *http.Request) (Principal, bool) {
 		return Principal{Admin: true, Login: a.cfg.Username}, true
 	}
 	parts := strings.Split(subj, ":")
-	if len(parts) != 3 {
+	if len(parts) != 4 {
 		return Principal{}, false
 	}
 	res, found := a.users.Get(r.Context(), parts[1])
+	if !found {
+		if c, err := r.Cookie(acctCookie); err == nil {
+			res, found = a.users.RestoreOwn(r.Context(), c.Value)
+			found = found && res.ID == parts[1]
+		}
+	}
 	if !found || res.Disabled || strconv.Itoa(res.Ver) != parts[2] {
 		return Principal{}, false
 	}
-	return Principal{ID: res.ID, Login: res.Login, Name: res.Name}, true
+	return Principal{ID: res.ID, Login: res.Login, Name: res.Name, Entrance: res.Entrance, TempPW: res.TempPW, ViaDomru: parts[3] == "d"}, true
 }
 
 func sameOrigin(r *http.Request) bool {
@@ -291,7 +349,7 @@ func (a *App) loginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	a.render(w, "login", nil)
+	a.render(w, "login", map[string]any{"Deleted": r.URL.Query().Get("deleted") == "1"})
 }
 
 func (a *App) loginSubmit(w http.ResponseWriter, r *http.Request) {
@@ -302,7 +360,8 @@ func (a *App) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad origin", http.StatusForbidden)
 		return
 	}
-	if !a.limiter.allowed(ip, now) {
+	login := normLogin(r.FormValue("username"))
+	if !a.limiter.allowed(ip, login, now) {
 		slog.Warn("login rate limited", "ip", ip)
 		w.WriteHeader(http.StatusTooManyRequests)
 		data["Error"] = "Слишком много неудачных попыток. Подождите 15 минут."
@@ -312,14 +371,24 @@ func (a *App) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	userOK := constantEqual(r.FormValue("username"), a.cfg.Username)
 	passOK := constantEqual(r.FormValue("password"), a.cfg.Password)
 	subject := "a"
+	var res Resident
 	if !(userOK && passOK) {
-		if res, ok := a.users.Authenticate(r.Context(), r.FormValue("username"), r.FormValue("password")); ok {
-			subject = "r:" + res.ID + ":" + strconv.Itoa(res.Ver)
+		var ok bool
+		if res, ok = a.users.Authenticate(r.Context(), r.FormValue("username"), r.FormValue("password")); !ok {
+			// after a lost Key Value: the resident's own copy in this browser
+			if c, err := r.Cookie(acctCookie); err == nil {
+				if own, restored := a.users.RestoreOwn(r.Context(), c.Value); restored && own.hasLogin(login) {
+					res, ok = a.users.Authenticate(r.Context(), r.FormValue("username"), r.FormValue("password"))
+				}
+			}
+		}
+		if ok {
+			subject = residentSubject(res, "p")
 			userOK, passOK = true, true
 		}
 	}
 	if !(userOK && passOK) {
-		a.limiter.fail(ip, now)
+		a.limiter.fail(ip, login, now)
 		slog.Warn("login failed", "ip", ip)
 		time.Sleep(700 * time.Millisecond)
 		w.WriteHeader(http.StatusUnauthorized)
@@ -329,11 +398,18 @@ func (a *App) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("login ok", "ip", ip, "who", subject[:1])
 	a.sessions.issue(w, subject)
+	if res.ID != "" {
+		a.keepResidentCopies(w, res, nil)
+	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 	a.sessions.clear(w)
+	if !principalFrom(r).Admin { // a shared computer keeps nothing of the resident
+		a.dropCookie(w, resBackupCook)
+		a.dropCookie(w, acctCookie)
+	}
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
@@ -341,10 +417,9 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) home(w http.ResponseWriter, r *http.Request) {
 	pr := principalFrom(r)
-	creds := a.store.Get(r.Context())
-	if creds == nil {
+	if a.credsFor(r.Context(), pr) == nil {
 		if !pr.Admin {
-			a.render(w, "home", map[string]any{"Nav": "home", "Admin": false, "Error": "Камеры временно недоступны: владелец ещё не подключил аккаунт Дом.ру."})
+			a.render(w, "home", a.pageData(r, "home", map[string]any{"NoDomru": true}))
 			return
 		}
 		http.Redirect(w, r, "/setup", http.StatusSeeOther)
@@ -352,13 +427,18 @@ func (a *App) home(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	doors, cams, err := a.devices(ctx, pr.Admin)
-	if errors.Is(err, ErrNotLoggedIn) && pr.Admin {
-		a.clearBackup(w)
-		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+	doors, cams, err := a.devicesFor(ctx, pr, pr.Admin)
+	if errors.Is(err, ErrNotLoggedIn) {
+		if pr.Admin {
+			a.clearBackup(w)
+			http.Redirect(w, r, "/setup", http.StatusSeeOther)
+			return
+		}
+		a.dropCookie(w, resBackupCook)
+		a.render(w, "home", a.pageData(r, "home", map[string]any{"NoDomru": true}))
 		return
 	}
-	prefs := a.prefs.Get(r.Context())
+	prefs := a.viewPrefs(r.Context(), pr, doors)
 	if pr.Admin {
 		if c := a.store.Get(r.Context()); c != nil {
 			a.setBackup(w, c)
@@ -366,28 +446,37 @@ func (a *App) home(w http.ResponseWriter, r *http.Request) {
 		a.setPrefsCookie(w, prefs)
 	}
 	items := buildItems(doors, cams, prefs)
-	if !pr.Admin {
-		shown := items[:0]
-		for _, it := range items {
-			if !it.Hidden {
-				it.AllowOpen = false
-				shown = append(shown, it)
-			}
-		}
-		items = shown
-	}
 	visible := 0
 	for _, it := range items {
 		if !it.Hidden {
 			visible++
 		}
 	}
-	data := map[string]any{"Items": items, "Visible": visible, "Nav": "home", "Admin": pr.Admin}
+	data := map[string]any{"Items": items, "Visible": visible}
 	if err != nil {
 		slog.Warn("devices", "err", err)
-		data["Error"] = err.Error()
+		data["Error"] = "Дом.ру не ответил, показаны сохранённые данные"
 	}
-	a.render(w, "home", data)
+	a.render(w, "home", a.pageData(r, "home", data))
+}
+
+// pageData adds what every page of a signed-in user needs.
+func (a *App) pageData(r *http.Request, nav string, data map[string]any) map[string]any {
+	pr := principalFrom(r)
+	data["Nav"] = nav
+	data["Admin"] = pr.Admin
+	data["Resident"] = !pr.Admin
+	data["Greeting"] = firstName(pr.Name)
+	data["TempPW"] = pr.TempPW
+	return data
+}
+
+func firstName(name string) string {
+	f := strings.Fields(name)
+	if len(f) == 0 {
+		return ""
+	}
+	return f[0]
 }
 
 // devices returns the account's doors and cameras, cached for a few minutes so
@@ -405,35 +494,6 @@ func (a *App) devices(ctx context.Context, fresh bool) ([]Door, []Camera, error)
 		return a.devDoors, a.devCams, nil
 	}
 	return doors, cams, err
-}
-
-// residentAllowed: residents may see cameras the owner shows on the main page
-// and the parking cameras, nothing the owner hid.
-func (a *App) residentAllowed(ctx context.Context, place, door, cam int) bool {
-	doors, cams, err := a.devices(ctx, false)
-	if err != nil {
-		return false
-	}
-	prefs := a.prefs.Get(ctx)
-	parking := map[string]bool{}
-	for _, k := range prefs.ParkingCams {
-		parking[k] = true
-	}
-	for _, it := range buildItems(doors, cams, prefs) {
-		if it.Hidden && !parking[it.Key] {
-			continue
-		}
-		if it.DoorID != 0 && place == it.PlaceID && door == it.DoorID && (cam == 0 || cam == it.CameraID) {
-			return true
-		}
-		if it.DoorID == 0 && place == 0 && door == 0 && cam == it.CameraID {
-			return true
-		}
-		if it.DoorID != 0 && place == 0 && door == 0 && cam == it.CameraID {
-			return true
-		}
-	}
-	return false
 }
 
 func (a *App) getPending() *pendingLogin {
@@ -569,20 +629,32 @@ func (a *App) apiSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pr := principalFrom(r)
-	if !pr.Admin && !a.residentAllowed(r.Context(), place, door, cam) {
+	if !a.owns(r.Context(), pr, place, door, cam) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	hd := r.URL.Query().Get("hd") == "1"
+	data, err := a.sharedSnapshot(r.Context(), a.domruFor(pr), place, door, cam, r.URL.Query().Get("hd") == "1")
+	if err != nil {
+		http.Error(w, "snapshot unavailable", http.StatusBadGateway)
+		return
+	}
+	a.countTraffic(pr, false, len(data))
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Write(data)
+}
+
+// sharedSnapshot asks Dom.ru for a camera frame at most once every few seconds
+// however many people watch; concurrent viewers wait for the same request.
+// Callers check access first.
+func (a *App) sharedSnapshot(ctx context.Context, d *Domru, place, door, cam int, hd bool) ([]byte, error) {
 	key := fmt.Sprintf("%d/%d/%d/%v", place, door, cam, hd)
-	// One Dom.ru request per camera every few seconds, however many people watch.
 	ttl := 4 * time.Second
 	if hd {
 		ttl = 20 * time.Second
 	}
 	a.snapMu.Lock()
 	e, ok := a.snapCache[key]
-	if ok && e.done != nil {
+	if ok {
 		select {
 		case <-e.done:
 			if time.Since(e.at) >= ttl || e.err != nil && time.Since(e.at) >= time.Second {
@@ -595,10 +667,10 @@ func (a *App) apiSnapshot(w http.ResponseWriter, r *http.Request) {
 		e = &snapEntry{done: make(chan struct{})}
 		a.snapCache[key] = e
 		a.snapMu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		data, err := a.domru.Snapshot(ctx, place, door, cam, hd)
+		fctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		data, err := d.Snapshot(fctx, place, door, cam, hd)
 		if err != nil && cam != 0 && place != 0 && door != 0 {
-			data, err = a.domru.Snapshot(ctx, place, door, 0, hd) // fall back to the door preview
+			data, err = d.Snapshot(fctx, place, door, 0, hd) // fall back to the door preview
 		}
 		cancel()
 		e.data, e.err, e.at = data, err, time.Now()
@@ -608,20 +680,10 @@ func (a *App) apiSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	select {
 	case <-e.done:
-	case <-r.Context().Done():
-		return
+		return e.data, e.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	if e.err != nil {
-		http.Error(w, e.err.Error(), http.StatusBadGateway)
-		return
-	}
-	kind := trSnapAdmin
-	if !pr.Admin {
-		kind = trSnapRes
-	}
-	a.traffic.Add(kind, len(e.data))
-	w.Header().Set("Content-Type", "image/jpeg")
-	w.Write(e.data)
 }
 
 func (a *App) apiOpen(w http.ResponseWriter, r *http.Request) {
@@ -633,9 +695,29 @@ func (a *App) apiOpen(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	slog.Info("open door", "place", req.Place, "door", req.Door, "ip", clientIP(r))
-	if err := a.domru.OpenDoor(r.Context(), req.Place, req.Door); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+	pr := principalFrom(r)
+	if !pr.Admin {
+		allowed := false
+		if doors, _, err := a.devicesFor(r.Context(), pr, false); err == nil {
+			for _, d := range doors {
+				if d.PlaceID == req.Place && d.ID == req.Door && d.AllowOpen {
+					allowed = true
+				}
+			}
+		}
+		if !allowed {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Эта дверь не из вашего договора"})
+			return
+		}
+		if !a.win.allow("open:"+pr.ID, 6, time.Minute) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Слишком часто, подождите минуту"})
+			return
+		}
+	}
+	slog.Info("open door", "who", pr.Display(), "ip", clientIP(r))
+	if err := a.domruFor(pr).OpenDoor(r.Context(), req.Place, req.Door); err != nil {
+		slog.Warn("open door failed", "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Дом.ру не открыл дверь, попробуйте ещё раз"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -649,9 +731,8 @@ func (a *App) apiStream(w http.ResponseWriter, r *http.Request) {
 	}
 	pr := principalFrom(r)
 	ctx := r.Context()
-	kind := trStreamAdmin
 	if !pr.Admin {
-		if !a.residentAllowed(ctx, 0, 0, cam) {
+		if !a.owns(ctx, pr, 0, 0, cam) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -667,11 +748,11 @@ func (a *App) apiStream(w http.ResponseWriter, r *http.Request) {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
-		kind = trStreamRes
 	}
-	body, err := a.domru.OpenStream(ctx, cam, false)
+	body, err := a.domruFor(pr).OpenStream(ctx, cam, false)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		slog.Warn("stream", "err", err)
+		http.Error(w, "stream unavailable", http.StatusBadGateway)
 		return
 	}
 	defer body.Close()
@@ -687,7 +768,7 @@ func (a *App) apiStream(w http.ResponseWriter, r *http.Request) {
 			if _, werr := w.Write(buf[:n]); werr != nil {
 				return
 			}
-			a.traffic.Add(kind, n)
+			a.countTraffic(pr, true, n)
 			_ = rc.Flush()
 		}
 		if rerr != nil {
@@ -705,6 +786,8 @@ func (a *App) apiDiag(w http.ResponseWriter, r *http.Request) {
 		"domru_api_ms":     took.Milliseconds(),
 		"logged_in":        a.store.Get(r.Context()) != nil,
 		"redis":            a.store.rdb != nil,
+		"client_ip":        clientIP(r),
+		"forwarded_hops":   len(strings.Split(r.Header.Get("X-Forwarded-For"), ",")),
 	}
 	if err != nil {
 		res["domru_api_error"] = err.Error()
@@ -724,7 +807,13 @@ func (a *App) apiDiagStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) apiPrefsGet(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.prefs.Get(r.Context()))
+	pr := principalFrom(r)
+	if pr.Admin {
+		writeJSON(w, http.StatusOK, a.prefs.Get(r.Context()))
+		return
+	}
+	doors, _, _ := a.devicesFor(r.Context(), pr, false)
+	writeJSON(w, http.StatusOK, a.viewPrefs(r.Context(), pr, doors))
 }
 
 func (a *App) apiPrefsSave(w http.ResponseWriter, r *http.Request) {
@@ -735,6 +824,12 @@ func (a *App) apiPrefsSave(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := p.validate(); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	pr := principalFrom(r)
+	if !pr.Admin {
+		a.setResidentPrefs(r.Context(), pr.ID, p)
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
 	a.prefs.Set(r.Context(), p)
@@ -753,18 +848,17 @@ type parkingCam struct {
 
 func (a *App) parkingPage(w http.ResponseWriter, r *http.Request) {
 	pr := principalFrom(r)
-	if a.store.Get(r.Context()) == nil {
-		if pr.Admin {
-			http.Redirect(w, r, "/setup", http.StatusSeeOther)
-			return
-		}
+	if pr.Admin && a.store.Get(r.Context()) == nil {
+		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		return
 	}
+	// parking always uses the owner's street cameras and markup
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	doors, cams, err := a.devices(ctx, false)
-	data := map[string]any{"Nav": "parking", "Admin": pr.Admin}
+	data := map[string]any{}
 	if err != nil {
-		data["Error"] = err.Error()
+		data["Error"] = "Камеры парковки сейчас недоступны"
 	}
 	prefs := a.prefs.Get(r.Context())
 	parking := map[string]bool{}
@@ -776,12 +870,48 @@ func (a *App) parkingPage(w http.ResponseWriter, r *http.Request) {
 		if !pr.Admin && !parking[it.Key] {
 			continue
 		}
-		list = append(list, parkingCam{Key: it.Key, Name: it.Name, Place: it.PlaceID, Door: it.DoorID, Camera: it.CameraID, Hidden: it.Hidden})
+		list = append(list, parkingCam{Key: it.Key, Name: it.Name, Camera: it.CameraID, Hidden: it.Hidden})
 	}
 	bootPrefs := map[string]any{"pc": prefs.ParkingCams, "pl": prefs.ParkingLanes}
 	boot, _ := json.Marshal(map[string]any{"cams": list, "prefs": bootPrefs, "admin": pr.Admin, "cooldown": int(parkingCooldown.Seconds())})
 	data["Boot"] = template.JS(boot) // json.Marshal escapes <, > and &
-	a.render(w, "parking", data)
+	a.render(w, "parking", a.pageData(r, "parking", data))
+}
+
+// apiParkingFrame returns a full-size frame of a parking camera taken through
+// the owner's account; residents only get the cameras marked for parking.
+func (a *App) apiParkingFrame(w http.ResponseWriter, r *http.Request) {
+	pr := principalFrom(r)
+	key := r.PathValue("key")
+	prefs := a.prefs.Get(r.Context())
+	if !pr.Admin && !slices.Contains(prefs.ParkingCams, key) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	doors, cams, err := a.devices(r.Context(), false)
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusBadGateway)
+		return
+	}
+	var item *Item
+	for _, it := range buildItems(doors, cams, prefs) {
+		if it.Key == key {
+			it := it
+			item = &it
+		}
+	}
+	if item == nil || item.CameraID == 0 {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	data, err := a.sharedSnapshot(r.Context(), a.domru, 0, 0, item.CameraID, true)
+	if err != nil {
+		http.Error(w, "frame unavailable", http.StatusBadGateway)
+		return
+	}
+	a.countTraffic(pr, false, len(data))
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Write(data)
 }
 
 var (

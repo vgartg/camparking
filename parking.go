@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -150,9 +151,25 @@ func (a *App) apiParkingResult(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверные данные"})
 		return
 	}
+	// only the owner's parking cameras, under their real names
+	names := map[string]string{}
+	prefs := a.prefs.Get(r.Context())
+	if doors, cams, err := a.devices(r.Context(), false); err == nil {
+		for _, it := range buildItems(doors, cams, prefs) {
+			if slices.Contains(prefs.ParkingCams, it.Key) {
+				names[it.Key] = it.Name
+			}
+		}
+	}
 	total := 0
 	for i := range req.Cams {
 		c := &req.Cams[i]
+		name, ok := names[c.Key]
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "камера не из списка парковки"})
+			return
+		}
+		c.Name = name
 		if c.Free < 0 || c.Free > 200 || c.Cars < 0 || c.Cars > 500 || len(c.Key) > 40 || len(c.Name) > 80 || len(c.Note) > 200 ||
 			len(c.Img) > parkingMaxImg || (c.Img != "" && !strings.HasPrefix(c.Img, "data:image/jpeg;base64,")) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверные данные камеры"})
