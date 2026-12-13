@@ -30,12 +30,12 @@ func TestNormalizePhone(t *testing.T) {
 func TestCrypterAndBackup(t *testing.T) {
 	c := newCrypter(make([]byte, 32))
 	s, _ := newStore("", c)
-	blob := s.backup(&Creds{AccessToken: "secret-access", RefreshToken: "r1", OperatorID: 2})
-	if strings.Contains(blob, "r1") {
+	blob := s.backup(&Creds{AccessToken: "secret-access", RefreshToken: "refresh-token-value", OperatorID: 2})
+	if strings.Contains(blob, "refresh-token-value") {
 		t.Fatal("not encrypted")
 	}
 	got, err := s.fromBackup(blob)
-	if err != nil || got.RefreshToken != "r1" || got.OperatorID != 2 || got.AccessToken != "" {
+	if err != nil || got.RefreshToken != "refresh-token-value" || got.OperatorID != 2 || got.AccessToken != "" {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if _, err := newStore("", newCrypter(make([]byte, 32))); err != nil {
@@ -51,15 +51,24 @@ func TestLimiter(t *testing.T) {
 	l := newLimiter()
 	now := time.Now()
 	for i := 0; i < 5; i++ {
-		l.fail("1.1.1.1", now)
+		l.fail("1.1.1.1", "owner", now)
 	}
-	if l.allowed("1.1.1.1", now) {
+	if l.allowed("1.1.1.1", "x", now) {
 		t.Fatal("ip should be blocked")
 	}
-	if !l.allowed("2.2.2.2", now) {
+	if !l.allowed("2.2.2.2", "y", now) {
 		t.Fatal("other ip blocked")
 	}
-	if !l.allowed("1.1.1.1", now.Add(16*time.Minute)) {
+	for i := 0; i < 5; i++ {
+		l.fail(fmt.Sprintf("3.3.3.%d", i), "owner", now)
+	}
+	if l.allowed("9.9.9.9", "owner", now) {
+		t.Fatal("login should be blocked after 10 failures from many addresses")
+	}
+	if !l.allowed("9.9.9.9", "someone", now) {
+		t.Fatal("a stranger must not lock everybody out")
+	}
+	if !l.allowed("1.1.1.1", "owner", now.Add(16*time.Minute)) {
 		t.Fatal("block should expire")
 	}
 }
@@ -200,7 +209,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal("session not restored from backup")
 	}
 
-	// ---------- residents ----------
+	// ---------- residents: self-registration through Dom.ru ----------
 	jsonReq := func(cl *http.Client, method, path, payload string) (int, map[string]any) {
 		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
@@ -214,67 +223,117 @@ func TestEndToEnd(t *testing.T) {
 		json.NewDecoder(resp.Body).Decode(&out)
 		return resp.StatusCode, out
 	}
-	code, created := jsonReq(c, "POST", "/api/admin/residents", `{"login":"kv57","name":"Кв. 57"}`)
-	if code != 200 || created["password"] == "" {
-		t.Fatalf("create resident: %d %v", code, created)
-	}
-	if code, _ := jsonReq(c, "POST", "/api/admin/residents", `{"login":"owner"}`); code != 400 {
-		t.Fatal("resident may not take the owner's login")
-	}
-	if code, _ := jsonReq(c, "POST", "/api/prefs", `{"h":["c556"]}`); code != 200 {
-		t.Fatal("owner could not hide a camera")
+	if code, _ := jsonReq(c, "POST", "/api/admin/entrances", `{"e1":[556],"e2":[]}`); code != 200 {
+		t.Fatal("owner could not set entrance cameras")
 	}
 
 	rjar, _ := cookiejar.New(nil)
 	rc := &http.Client{Jar: rjar}
-	login := func(pw string) int {
-		req, _ := http.NewRequest("POST", srv.URL+"/login", strings.NewReader(url.Values{"username": {"KV57"}, "password": {pw}}.Encode()))
+	rpost := func(path string, form url.Values) (int, string) {
+		req, _ := http.NewRequest("POST", srv.URL+path, strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", srv.URL)
 		resp, err := rc.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
-		return resp.StatusCode
+		return resp.StatusCode, body(resp)
 	}
-	if login("wrong-password") != 401 {
-		t.Fatal("resident wrong password accepted")
+	// cross-site join requests are refused
+	req, _ = http.NewRequest("POST", srv.URL+"/join/phone", strings.NewReader("phone=89001234567"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "https://evil.example")
+	if r, _ := rc.Do(req); r.StatusCode != 403 {
+		t.Fatal("cross-origin join allowed")
 	}
-	if login(created["password"].(string)) != 200 {
-		t.Fatal("resident login failed")
+	if _, b := rpost("/join/phone", url.Values{"phone": {"8 900 123-45-67"}}); !strings.Contains(b, "ул. Тестовая") {
+		t.Fatalf("join accounts:\n%s", b)
 	}
+	rpost("/join/account", url.Values{"account": {"0"}})
+	if _, b := rpost("/join/sms", url.Values{"code": {"1234"}}); !strings.Contains(b, "Регистрация") {
+		t.Fatalf("expected profile form:\n%s", b)
+	}
+	if code, _ := rpost("/join/profile", url.Values{"name": {"Ivan"}, "entrance": {"1"}, "apt": {"57"}, "consent": {"yes"}}); code != 400 {
+		t.Fatal("latin name accepted")
+	}
+	if code, _ := rpost("/join/profile", url.Values{"name": {"Иван"}, "entrance": {"3"}, "apt": {"57"}, "consent": {"yes"}}); code != 400 {
+		t.Fatal("entrance 3 accepted")
+	}
+	if code, _ := rpost("/join/profile", url.Values{"name": {"Иван"}, "entrance": {"1"}, "apt": {"0"}, "consent": {"yes"}}); code != 400 {
+		t.Fatal("apartment 0 accepted")
+	}
+	if code, _ := rpost("/join/profile", url.Values{"name": {"Иван"}, "entrance": {"1"}, "apt": {"57"}}); code != 400 {
+		t.Fatal("registered without consent")
+	}
+	code, done := rpost("/join/profile", url.Values{"name": {"Иван Петров"}, "entrance": {"1"}, "apt": {"57"}, "consent": {"yes"}})
+	if code != 200 || !strings.Contains(done, "79001234567") {
+		t.Fatalf("registration failed: %d\n%s", code, done)
+	}
+	tempPW := between(done, "Временный пароль</small><code>", "</code>")
+	if len(tempPW) != 14 {
+		t.Fatalf("temp password %q", tempPW)
+	}
+
 	rhome := body(mustGet(t, rc, srv.URL+"/"))
-	if !strings.Contains(rhome, "Подъезд 1") || strings.Contains(rhome, ">Двор<") || strings.Contains(rhome, "js-open") || strings.Contains(rhome, "js-edit") || strings.Contains(rhome, "/admin") {
+	if !strings.Contains(rhome, "Здравствуйте, Иван!") || !strings.Contains(rhome, "временный пароль") || strings.Contains(rhome, "/admin") {
 		t.Fatalf("resident home wrong:\n%s", rhome)
 	}
-	if code, _ := jsonReq(rc, "POST", "/api/open", `{"place":10,"door":20}`); code != 403 || opened != 1 {
-		t.Fatal("resident opened the door")
+	if !strings.Contains(rhome, `data-key="c556"`) || !strings.Contains(between(rhome, `data-key="c556"`, ">"), "") {
+		t.Fatal("camera missing")
 	}
-	for _, p := range []string{"/api/prefs", "/api/diag", "/api/admin/state"} {
-		if r := mustGet(t, rc, p2(srv.URL, p)); r.StatusCode != 403 {
+	if !strings.Contains(rhome, `is-hidden" data-key="c556"`) {
+		t.Fatal("camera of the other entrance should be hidden by default")
+	}
+	// the resident opens their own door through their own account
+	if code, _ := jsonReq(rc, "POST", "/api/open", `{"place":10,"door":20}`); code != 200 || opened != 2 {
+		t.Fatalf("resident could not open own door: %d", code)
+	}
+	if code, _ := jsonReq(rc, "POST", "/api/open", `{"place":11,"door":20}`); code != 403 {
+		t.Fatal("resident opened a foreign door")
+	}
+	for _, p := range []string{"/api/diag", "/api/admin/state", "/setup"} {
+		if r := mustGet(t, rc, srv.URL+p); r.StatusCode != 403 && !strings.HasSuffix(r.Request.URL.Path, "/") {
 			t.Fatalf("resident reached %s: %d", p, r.StatusCode)
 		}
 	}
-	if code, _ := jsonReq(rc, "POST", "/api/prefs", `{}`); code != 403 {
-		t.Fatal("resident changed prefs")
+	if code, _ := jsonReq(rc, "POST", "/api/admin/residents/x/block", ``); code != 403 {
+		t.Fatal("resident used admin api")
 	}
-	if code, _ := jsonReq(rc, "POST", "/api/admin/residents", `{"login":"evil"}`); code != 403 {
-		t.Fatal("resident created an account")
+	if code, _ := jsonReq(rc, "POST", "/api/admin/entrances", `{}`); code != 403 {
+		t.Fatal("resident changed entrances")
 	}
-	if r := mustGet(t, rc, srv.URL+"/api/snapshot?camera=556"); r.StatusCode != 403 {
-		t.Fatalf("resident saw a hidden camera: %d", r.StatusCode)
+	// own view settings; parking markup is not theirs to change
+	if code, _ := jsonReq(rc, "POST", "/api/prefs", `{"o":["c556"],"h":[],"pl":[{"c":"x","k":"p","p":[[0,0],[1,1]],"l0":0.1,"l1":0.1}]}`); code != 200 {
+		t.Fatal("resident prefs not saved")
 	}
-	if r := mustGet(t, rc, srv.URL+"/api/snapshot?place=10&door=20&camera=555"); r.StatusCode != 200 {
-		t.Fatalf("resident snapshot: %d", r.StatusCode)
+	if len(app.prefs.Get(context.Background()).ParkingLanes) != 0 {
+		t.Fatal("resident changed parking lanes")
+	}
+	if rhome := body(mustGet(t, rc, srv.URL+"/")); strings.Contains(rhome, `is-hidden" data-key="c556"`) {
+		t.Fatal("resident's own settings ignored")
+	}
+	if r := mustGet(t, rc, srv.URL+"/api/snapshot?camera=999"); r.StatusCode != 403 {
+		t.Fatalf("resident saw a foreign camera: %d", r.StatusCode)
 	}
 
 	// Parking: the first check is allowed, the next one only after the cooldown.
+	if code, _ := jsonReq(c, "POST", "/api/prefs", `{"pc":["c556"],"e1":[556]}`); code != 200 {
+		t.Fatal("owner parking cameras not saved")
+	}
+	if r := mustGet(t, rc, srv.URL+"/api/parking/frame/d10-20"); r.StatusCode != 403 {
+		t.Fatalf("resident got a frame of a non-parking camera: %d", r.StatusCode)
+	}
+	if r := mustGet(t, rc, srv.URL+"/api/parking/frame/c556"); r.StatusCode != 200 {
+		t.Fatalf("parking frame: %d", r.StatusCode)
+	}
 	code, claim := jsonReq(rc, "POST", "/api/parking/claim", ``)
 	if code != 200 {
 		t.Fatalf("claim: %d", code)
 	}
-	if code, _ := jsonReq(rc, "POST", "/api/parking/result", `{"token":"`+claim["token"].(string)+`","cams":[{"key":"c555","name":"A","free":3,"cars":5}]}`); code != 200 {
+	if code, _ := jsonReq(rc, "POST", "/api/parking/result", `{"token":"`+claim["token"].(string)+`","cams":[{"key":"c999","name":"A","free":3,"cars":5}]}`); code != 400 {
+		t.Fatal("unknown parking camera accepted")
+	}
+	if code, _ := jsonReq(rc, "POST", "/api/parking/result", `{"token":"`+claim["token"].(string)+`","cams":[{"key":"c556","name":"<b>x</b>","free":3,"cars":5}]}`); code != 200 {
 		t.Fatalf("result: %d", code)
 	}
 	if code, st := jsonReq(rc, "POST", "/api/parking/claim", ``); code != 429 || st["next_allowed"] == nil {
@@ -284,17 +343,77 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal("owner is not limited")
 	}
 
-	// A new password logs the resident out.
-	_, st := jsonReq(c, "GET", "/api/admin/state", ``)
-	id := st["residents"].([]any)[0].(map[string]any)["id"].(string)
-	if code, _ := jsonReq(c, "POST", "/api/admin/residents/"+id+"/reset", ``); code != 200 {
-		t.Fatal("reset failed")
+	// Password: set own one (signed in via Dom.ru, no old password needed), then log in with it.
+	if code, b := rpost("/account/password", url.Values{"new": {"short"}, "again": {"short"}}); code != 400 || !strings.Contains(b, "8 символов") {
+		t.Fatal("short password accepted")
 	}
-	if r := mustGet(t, rc, srv.URL+"/api/snapshot?place=10&door=20&camera=555"); r.StatusCode != 401 {
-		t.Fatalf("old resident session still valid: %d", r.StatusCode)
+	if code, _ := rpost("/account/password", url.Values{"new": {"очень-надёжный"}, "again": {"очень-надёжный"}}); code != 200 {
+		t.Fatalf("password change: %d", code)
+	}
+	rjar2, _ := cookiejar.New(nil)
+	rc2 := &http.Client{Jar: rjar2}
+	login := func(cl *http.Client, user, pw string) int {
+		req, _ := http.NewRequest("POST", srv.URL+"/login", strings.NewReader(url.Values{"username": {user}, "password": {pw}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", srv.URL)
+		resp, err := cl.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if login(rc2, "89001234567", tempPW) != 401 {
+		t.Fatal("old temporary password still works")
+	}
+	if login(rc2, "8 (900) 123-45-67", "очень-надёжный") != 200 {
+		t.Fatal("resident login by phone failed")
+	}
+	// signed in with a password: changing it needs the current one
+	req, _ = http.NewRequest("POST", srv.URL+"/account/password", strings.NewReader(url.Values{"new": {"другой-пароль"}, "again": {"другой-пароль"}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", srv.URL)
+	if r, _ := rc2.Do(req); r.StatusCode != 400 {
+		t.Fatal("password changed without the current one")
+	}
+
+	// Signing in through Dom.ru again leads to the same account, no new profile.
+	rjar3, _ := cookiejar.New(nil)
+	rc = &http.Client{Jar: rjar3}
+	rpost("/join/phone", url.Values{"phone": {"89001234567"}})
+	time.Sleep(10 * time.Millisecond)
+	app.win = &Window{} // the per-phone SMS pause is not what we test here
+	rpost("/join/account", url.Values{"account": {"0"}})
+	if _, b := rpost("/join/sms", url.Values{"code": {"1234"}}); !strings.Contains(b, "Здравствуйте, Иван!") {
+		t.Fatalf("expected the same account:\n%s", b)
+	}
+	if list, _ := app.users.List(context.Background()); len(list) != 1 {
+		t.Fatalf("expected one account, got %d", len(list))
+	}
+
+	// Owner blocks the resident: all their sessions stop working.
+	_, st := jsonReq(c, "GET", "/api/admin/state", ``)
+	res0 := st["residents"].([]any)[0].(map[string]any)
+	if res0["name"] != "Иван Петров" || res0["entrance"].(float64) != 1 || res0["apt"].(float64) != 57 || strings.Contains(res0["login"].(string), "1234567") {
+		t.Fatalf("admin view wrong: %v", res0)
+	}
+	id := res0["id"].(string)
+	if code, _ := jsonReq(c, "POST", "/api/admin/residents/"+id+"/block", ``); code != 200 {
+		t.Fatal("block failed")
+	}
+	if r := mustGet(t, rc2, srv.URL+"/api/parking/state"); r.StatusCode != 401 {
+		t.Fatalf("blocked resident still signed in: %d", r.StatusCode)
+	}
+	if login(rc2, "89001234567", "очень-надёжный") != 401 {
+		t.Fatal("blocked resident logged in")
+	}
+	jsonReq(c, "POST", "/api/admin/residents/"+id+"/unblock", ``)
+	if login(rc2, "89001234567", "очень-надёжный") != 200 {
+		t.Fatal("unblocked resident can't log in")
 	}
 
 	// The list survives a lost Key Value through the owner's signed backup.
+	_, st = jsonReq(c, "GET", "/api/admin/state", ``)
 	backup := st["backup"].(string)
 	app.users.mu.Lock()
 	app.users.list, app.users.rev = nil, 0
@@ -305,9 +424,36 @@ func TestEndToEnd(t *testing.T) {
 	if code, _ := jsonReq(c, "POST", "/api/admin/restore", `{"blob":"`+backup[:len(backup)-3]+`abc"}`); code != 400 {
 		t.Fatal("forged backup accepted")
 	}
+	// ...or through the resident's own encrypted copy
+	app.users.mu.Lock()
+	app.users.list, app.users.rev = nil, 0
+	app.users.mu.Unlock()
+	if r := mustGet(t, rc2, srv.URL+"/api/parking/state"); r.StatusCode != 200 {
+		t.Fatalf("resident not restored from own copy: %d", r.StatusCode)
+	}
+
+	// Deleting the account removes it for good.
+	rc = rc2
+	if code, _ := rpost("/account/delete", url.Values{"confirm": {"нет"}}); code != 400 {
+		t.Fatal("deleted without confirmation")
+	}
+	rpost("/account/delete", url.Values{"confirm": {"УДАЛИТЬ"}})
+	if list, _ := app.users.List(context.Background()); len(list) != 0 {
+		t.Fatal("account not deleted")
+	}
+	if r := mustGet(t, rc2, srv.URL+"/api/parking/state"); r.StatusCode != 401 {
+		t.Fatal("deleted account came back from a cookie")
+	}
 }
 
-func p2(base, p string) string { return base + p }
+func between(s, a, b string) string {
+	_, rest, ok := strings.Cut(s, a)
+	if !ok {
+		return ""
+	}
+	v, _, _ := strings.Cut(rest, b)
+	return v
+}
 
 func TestStreamGate(t *testing.T) {
 	g := newStreamGate(2, time.Minute, time.Minute, time.Hour)
@@ -465,5 +611,46 @@ func TestParkingLaneValidation(t *testing.T) {
 		if p.validate() == nil {
 			t.Fatalf("accepted %+v", bad)
 		}
+	}
+}
+
+func TestBackupBelongsToOwner(t *testing.T) {
+	c := newCrypter(make([]byte, 32))
+	s, _ := newStore("", c)
+	res := s.sub("resident1")
+	blob := res.backup(&Creds{RefreshToken: "token-of-resident"})
+	if _, err := s.fromBackup(blob); err == nil {
+		t.Fatal("owner restored a resident's Dom.ru session")
+	}
+	if _, err := s.sub("resident2").fromBackup(blob); err == nil {
+		t.Fatal("another resident restored this session")
+	}
+	if _, err := res.fromBackup(blob); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProfileValidation(t *testing.T) {
+	ok := [][3]string{{"Иван", "1", "57"}, {"Анна-Мария", "2", "1"}, {"  Пётр   Ильич ", "2", "340"}}
+	for _, c := range ok {
+		if _, err := parseProfile(c[0], c[1], c[2]); err != nil {
+			t.Errorf("%v: %v", c, err)
+		}
+	}
+	bad := [][3]string{{"И", "1", "1"}, {"Ivan", "1", "1"}, {"Иван<script>", "1", "1"}, {"Иван", "0", "1"}, {"Иван", "1", "-3"},
+		{"Иван", "1", "1.5"}, {"Иван", "1", ""}, {strings.Repeat("я", 41), "1", "1"}}
+	for _, c := range bad {
+		if _, err := parseProfile(c[0], c[1], c[2]); err == nil {
+			t.Errorf("%v accepted", c)
+		}
+	}
+}
+
+func TestClientIPIgnoresMadeUpForwarded(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	// a made-up first entry, then the visitor as Cloudflare saw them, then Cloudflare and Render
+	r.Header.Set("X-Forwarded-For", "6.6.6.6, 94.1.2.3, 172.70.1.1, 10.0.0.5")
+	if got := clientIP(r); got != "94.1.2.3" {
+		t.Fatalf("got %s", got)
 	}
 }
