@@ -37,11 +37,15 @@
 {{template "content" .}}
 </main>
 <footer class="foot">
-  <div class="foot-note">Открытый проект: код можно посмотреть, проверить и развернуть себе.</div>
-  <div class="foot-links">
-    <a class="contact-link" href="https://github.com/vgartg/domofon-web" target="_blank" rel="noopener"><svg><use href="#i-github"/></svg><span>GitHub</span></a>
-    <span class="foot-by">Разработано <a href="https://vgartg.ru/" target="_blank" rel="noopener">vgartg</a></span>
+  <div class="foot-main">
+    <div class="foot-brand"><img class="logo" src="{{asset "favicon.svg"}}" alt="">Домофон <span class="foot-ver">v{{version}}</span></div>
+    <p class="foot-note">Неофициальный клиент для камер и домофонов Дом.ру с открытым исходным кодом. Не связан с АО «ЭР-Телеком Холдинг».</p>
   </div>
+  <div class="foot-links">
+    <a href="/privacy">Политика конфиденциальности</a>
+    <a class="contact-link" href="https://github.com/vgartg/domofon-web" target="_blank" rel="noopener"><svg><use href="#i-github"/></svg><span>GitHub</span></a>
+  </div>
+  <div class="foot-copy">© {{year}} <a href="https://vgartg.ru/" target="_blank" rel="noopener">vgartg</a> · Лицензия MIT</div>
 </footer>
 </body>
 </html>{{end}}
