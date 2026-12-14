@@ -314,3 +314,5 @@ a.brand { color: var(--text); text-decoration: none; }
 .adm-table-wrap { overflow-x: auto; }
 .adm-cams td:not(:first-child), .adm-cams th:not(:first-child) { text-align: center; }
 .adm-cams input { accent-color: var(--red); width: 18px; height: 18px; }
+/* wide buttons outside a form grid (links) */
+.panel > .btn.wide { display: flex; margin: 6px auto 0; }
