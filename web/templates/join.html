@@ -34,14 +34,14 @@
         <p>Подходит тот же номер телефона, что в приложении «Мой Дом.ру». Сайт видит только камеры и двери вашего договора.</p>
         <form method="post" action="/join/phone" class="form">
           <label class="field"><svg><use href="#i-phone"/></svg>
-            <input name="phone" type="tel" placeholder="Номер телефона" aria-label="Номер телефона" autocomplete="tel" required autofocus></label>
+            <input name="phone" type="tel" data-mask="phone" inputmode="tel" maxlength="18" pattern="\+7 \(\d{3}\) \d{3}-\d{2}-\d{2}" title="Номер телефона полностью: +7 (900) 123-45-67" placeholder="+7 (900) 123-45-67" aria-label="Номер телефона" autocomplete="tel" required autofocus></label>
           <button class="btn red wide">Получить код</button>
         </form>
         <details class="alt">
           <summary>Войти по номеру договора</summary>
           <form method="post" action="/join/password" class="form">
             <label class="field"><svg><use href="#i-hash"/></svg>
-              <input name="login" placeholder="Номер договора" aria-label="Номер договора" required></label>
+              <input name="login" data-mask="contract" inputmode="numeric" maxlength="12" pattern="\d{12}" title="Номер договора — 12 цифр" placeholder="Номер договора (12 цифр)" aria-label="Номер договора" autocomplete="username" required></label>
             <label class="field"><svg><use href="#i-lock"/></svg>
               <input name="password" type="password" placeholder="Пароль от личного кабинета" aria-label="Пароль" required></label>
             <button class="btn red wide">Войти</button>
@@ -71,4 +71,5 @@
     {{end}}
   </section>
 </div>
+<script src="{{asset "inputs.js"}}"></script>
 {{end}}

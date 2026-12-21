@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -277,9 +278,15 @@ func (a *App) joinSMS(w http.ResponseWriter, r *http.Request) {
 	a.joinDone(w, r, tok, creds, st.Phone, false)
 }
 
+var contractRe = regexp.MustCompile(`^\d{12}$`)
+
 func (a *App) joinPassword(w http.ResponseWriter, r *http.Request) {
 	login := strings.TrimSpace(r.FormValue("login"))
-	if login == "" || len(login) > 64 || r.FormValue("password") == "" {
+	if !contractRe.MatchString(login) {
+		a.joinFail(w, "start", errors.New("Номер договора — 12 цифр, как в личном кабинете Дом.ру"), nil)
+		return
+	}
+	if r.FormValue("password") == "" || len(r.FormValue("password")) > 128 {
 		a.joinFail(w, "start", errors.New("Введите номер договора и пароль"), nil)
 		return
 	}
