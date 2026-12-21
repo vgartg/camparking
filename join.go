@@ -30,6 +30,7 @@ type joinState struct {
 	Creds   *Creds
 	Place   int
 	Login   string
+	Demo    bool
 	Expires time.Time
 }
 
@@ -176,6 +177,10 @@ func (a *App) joinPhone(w http.ResponseWriter, r *http.Request) {
 		a.joinFail(w, "start", err, nil)
 		return
 	}
+	if phone == demoPhone {
+		a.joinDemoPhone(w, r)
+		return
+	}
 	if err := a.joinAllowed(r, "lookup", phone); err != nil {
 		a.joinFail(w, "start", err, nil)
 		return
@@ -224,6 +229,13 @@ func (a *App) joinAccount(w http.ResponseWriter, r *http.Request) {
 		a.joinFail(w, "accounts", err, map[string]any{"Phone": st.Phone, "Accounts": st.Accounts})
 		return
 	}
+	if st.Demo { // no SMS: the code is shown to the owner on the residents page
+		a.joins.mu.Lock()
+		st.Chosen = &st.Accounts[idx]
+		a.joins.mu.Unlock()
+		a.joinRender(w, "sms", map[string]any{"Phone": st.Phone, "Demo": true})
+		return
+	}
 	acc := st.Accounts[idx]
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
@@ -247,6 +259,14 @@ func (a *App) joinSMS(w http.ResponseWriter, r *http.Request) {
 		a.joinFail(w, "sms", err, map[string]any{"Phone": st.Phone})
 		return
 	}
+	if st.Demo {
+		if !a.demo.check(strings.TrimSpace(r.FormValue("code"))) {
+			a.joinFail(w, "sms", errors.New("Неверный код или тестовый вход уже выключен"), map[string]any{"Phone": st.Phone, "Demo": true})
+			return
+		}
+		a.joinDone(w, r, tok, &Creds{AccessToken: "demo", RefreshToken: "demo"}, demoPhone, true)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	creds, err := a.domru.ConfirmSMS(ctx, st.Phone, *st.Chosen, strings.TrimSpace(r.FormValue("code")))
@@ -254,7 +274,7 @@ func (a *App) joinSMS(w http.ResponseWriter, r *http.Request) {
 		a.joinFail(w, "sms", friendly(err, "Неверный код"), map[string]any{"Phone": st.Phone})
 		return
 	}
-	a.joinDone(w, r, tok, creds, st.Phone)
+	a.joinDone(w, r, tok, creds, st.Phone, false)
 }
 
 func (a *App) joinPassword(w http.ResponseWriter, r *http.Request) {
@@ -275,17 +295,21 @@ func (a *App) joinPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok, _ := a.joins.get(r)
-	a.joinDone(w, r, tok, creds, normLogin(login))
+	a.joinDone(w, r, tok, creds, normLogin(login), false)
 }
 
 // joinDone: Dom.ru accepted the login. Find the apartment, check the building,
 // then sign in to the existing account or ask for the profile.
-func (a *App) joinDone(w http.ResponseWriter, r *http.Request, tok string, creds *Creds, login string) {
+func (a *App) joinDone(w http.ResponseWriter, r *http.Request, tok string, creds *Creds, login string, demo bool) {
 	if tok != "" {
 		a.joins.drop(tok)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	if demo {
+		a.joinFinish(w, r, ctx, creds, demoPlace, login, true)
+		return
+	}
 	doors, cams, err := a.domru.with(memStore(a.store.crypt, creds)).Devices(ctx)
 	if err != nil {
 		a.joinFail(w, "start", friendly(err, "Не удалось получить устройства из Дом.ру"), nil)
@@ -311,6 +335,11 @@ func (a *App) joinDone(w http.ResponseWriter, r *http.Request, tok string, creds
 		a.joinFail(w, "start", errors.New("Этот сайт только для жителей одного дома, а ваш договор относится к другому адресу"), nil)
 		return
 	}
+	a.joinFinish(w, r, ctx, creds, place, login, false)
+}
+
+// joinFinish signs in to the apartment's account or asks for the profile.
+func (a *App) joinFinish(w http.ResponseWriter, r *http.Request, ctx context.Context, creds *Creds, place int, login string, demo bool) {
 	res, found := a.users.ByPlace(ctx, place)
 	if !found {
 		if c, err := r.Cookie(acctCookie); err == nil {
@@ -325,13 +354,15 @@ func (a *App) joinDone(w http.ResponseWriter, r *http.Request, tok string, creds
 			return
 		}
 		res, _ = a.users.AddLogin(ctx, res.ID, login)
-		a.account(res.ID).store.Set(ctx, creds)
+		if !res.Demo {
+			a.account(res.ID).store.Set(ctx, creds)
+		}
 		a.signInResident(w, res, "d", creds)
 		slog.Info("resident signed in via Dom.ru")
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	ntok, err := a.joins.put(&joinState{Creds: creds, Place: place, Login: login})
+	ntok, err := a.joins.put(&joinState{Creds: creds, Place: place, Login: login, Demo: demo})
 	if err != nil {
 		a.joinFail(w, "start", err, nil)
 		return
@@ -345,7 +376,8 @@ func (a *App) joinProfilePage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/join", http.StatusSeeOther)
 		return
 	}
-	a.joinRender(w, "profile", nil)
+	_, st := a.joins.get(r)
+	a.joinRender(w, "profile", map[string]any{"Demo": st.Demo})
 }
 
 func (a *App) joinProfile(w http.ResponseWriter, r *http.Request) {
@@ -364,14 +396,16 @@ func (a *App) joinProfile(w http.ResponseWriter, r *http.Request) {
 		a.joinFail(w, "profile", errors.New("Без согласия на обработку персональных данных зарегистрироваться нельзя"), form)
 		return
 	}
-	res, pw, err := a.users.Register(r.Context(), st.Place, st.Login, p)
+	res, pw, err := a.users.Register(r.Context(), st.Place, st.Login, p, st.Demo)
 	if err != nil {
 		a.joinFail(w, "profile", err, form)
 		return
 	}
 	a.joins.drop(tok)
 	a.dropCookie(w, joinCookie)
-	a.account(res.ID).store.Set(r.Context(), st.Creds)
+	if !res.Demo {
+		a.account(res.ID).store.Set(r.Context(), st.Creds)
+	}
 	a.signInResident(w, res, "d", st.Creds)
 	slog.Info("resident registered", "entrance", p.Entrance)
 	a.joinRender(w, "done", map[string]any{"Login": res.Login, "Password": pw, "Name": res.Name})

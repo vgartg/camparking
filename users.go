@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math/big"
 	"regexp"
 	"sort"
 	"strconv"
@@ -52,6 +53,7 @@ type Resident struct {
 	Created  int64    `json:"c"`
 	Consent  string   `json:"cs"` // version and time of the consent to data processing
 	Disabled bool     `json:"d,omitempty"`
+	Demo     bool     `json:"demo,omitempty"` // test account of the owner
 }
 
 func (r Resident) hasLogin(l string) bool {
@@ -119,16 +121,13 @@ func newPassword() string {
 	return string(out)
 }
 
-// randInt returns a uniform random number in [0, n) without modulo bias.
+// randInt returns a uniform random number in [0, n).
 func randInt(n int) int {
-	var b [1]byte
-	limit := 256 - 256%n
-	for {
-		rand.Read(b[:])
-		if int(b[0]) < limit {
-			return int(b[0]) % n
-		}
+	v, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
+	if err != nil {
+		panic(err)
 	}
+	return int(v.Int64())
 }
 
 // normLogin turns what people type into the stored form: phones become +7XXXXXXXXXX.
@@ -288,11 +287,11 @@ func (u *UsersStore) mutate(ctx context.Context, fn func() error) error {
 }
 
 // Register creates the account of an apartment and returns its temporary password.
-func (u *UsersStore) Register(ctx context.Context, place int, login string, p Profile) (Resident, string, error) {
+func (u *UsersStore) Register(ctx context.Context, place int, login string, p Profile, demo bool) (Resident, string, error) {
 	pw := newPassword()
 	r := Resident{ID: randomToken(9), Place: place, Login: login, Name: p.Name, Entrance: p.Entrance, Apt: p.Apt,
 		Hash: hashPassword(pw), TempPW: true, Ver: 1, Created: time.Now().Unix(),
-		Consent: consentVersion + "@" + time.Now().UTC().Format(time.RFC3339)}
+		Consent: consentVersion + "@" + time.Now().UTC().Format(time.RFC3339), Demo: demo}
 	err := u.mutate(ctx, func() error {
 		if len(u.list) >= maxResidents {
 			return errors.New("Регистрация временно закрыта")

@@ -56,14 +56,14 @@ func (a *App) forgetAccount(ctx context.Context, id string) {
 
 // domruFor returns the Dom.ru client of whoever is asking.
 func (a *App) domruFor(pr Principal) *Domru {
-	if pr.Admin {
+	if pr.Admin || pr.Demo {
 		return a.domru
 	}
 	return a.account(pr.ID).domru
 }
 
 func (a *App) credsFor(ctx context.Context, pr Principal) *Creds {
-	if pr.Admin {
+	if pr.Admin || pr.Demo {
 		return a.store.Get(ctx)
 	}
 	return a.account(pr.ID).store.Get(ctx)
@@ -74,6 +74,9 @@ func (a *App) credsFor(ctx context.Context, pr Principal) *Creds {
 func (a *App) devicesFor(ctx context.Context, pr Principal, fresh bool) ([]Door, []Camera, error) {
 	if pr.Admin {
 		return a.devices(ctx, fresh)
+	}
+	if pr.Demo { // the owner's devices, read through the shared cache
+		return a.devices(ctx, false)
 	}
 	acc := a.account(pr.ID)
 	acc.mu.Lock()

@@ -43,7 +43,7 @@
     if (!st.residents.length) { tb.innerHTML = '<tr><td colspan="7" class="muted">Пока никто не зарегистрировался. Дайте соседям ссылку на сайт — вход через Дом.ру.</td></tr>'; }
     st.residents.forEach(function (u) {
       var tr = document.createElement('tr'); if (u.disabled) tr.className = 'off';
-      cell(tr, u.name + (u.disabled ? ' · заблокирован' : ''));
+      cell(tr, u.name + (u.demo ? ' · тест' : '') + (u.disabled ? ' · заблокирован' : ''));
       cell(tr, u.entrance); cell(tr, u.apt); cell(tr, u.login, 'mono');
       cell(tr, when(u.last_seen, st.now)); cell(tr, mb(u.traffic || 0));
       var acts = cell(tr, '', 'adm-actions');
@@ -78,6 +78,14 @@
     return fetch('/api/admin/state').then(function (r) { return r.json(); }).then(render)
       .catch(function (e) { toast('Не загрузилось: ' + e.message, true); });
   }
+
+  document.querySelector('.js-demo').addEventListener('click', function () {
+    post('/api/admin/demo').then(function (j) {
+      var el = $('adm-demo-code'), till = new Date(j.until * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+      el.textContent = 'Откройте сайт в другом браузере или в режиме инкогнито → «Войти через Дом.ру» → телефон ' + j.phone + ' → код ' + j.code + ' (до ' + till + ')';
+      el.hidden = false;
+    }).catch(function (e) { toast(e.message, true); });
+  });
 
   document.querySelector('.js-save-ent').addEventListener('click', function () {
     var body = { e1: [], e2: [] };

@@ -316,3 +316,6 @@ a.brand { color: var(--text); text-decoration: none; }
 .adm-cams input { accent-color: var(--red); width: 18px; height: 18px; }
 /* wide buttons outside a form grid (links) */
 .panel > .btn.wide { display: flex; margin: 6px auto 0; }
+.adm-demo { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; background: var(--card); border-radius: var(--radius); padding: 16px 18px; }
+.adm-demo p { margin: 4px 0 0; }
+.adm-demo-code { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--screen); font-size: 14px; line-height: 1.5; user-select: all; }

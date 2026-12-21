@@ -57,7 +57,7 @@
           <button class="btn red wide">Отправить код</button>
         </form>
       {{else if eq .Step "sms"}}
-        <p>Код отправлен на {{.Phone}}</p>
+        {{if .Demo}}<p>Тестовый вход: SMS не отправляется. Введите код со страницы «Жители».</p>{{else}}<p>Код отправлен на {{.Phone}}</p>{{end}}
         <form method="post" action="/join/sms" class="form">
           <label class="field"><svg><use href="#i-key"/></svg>
             <input name="code" inputmode="numeric" placeholder="Код из SMS" aria-label="Код из SMS" autocomplete="one-time-code" maxlength="8" required autofocus></label>

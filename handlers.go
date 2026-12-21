@@ -62,6 +62,7 @@ type App struct {
 	accounts map[string]*account
 	joins    *joins
 	win      *Window
+	demo     demoGate
 }
 
 type pendingLogin struct {
@@ -178,6 +179,7 @@ func (a *App) routes() http.Handler {
 	mux.Handle("GET /admin", a.admin(a.adminPage))
 	mux.Handle("GET /api/admin/state", a.admin(a.apiAdminState))
 	mux.Handle("POST /api/admin/entrances", a.admin(a.apiAdminEntrances))
+	mux.Handle("POST /api/admin/demo", a.admin(a.apiAdminDemo))
 	mux.Handle("POST /api/admin/residents/{id}/{action}", a.admin(a.apiAdminAction))
 	mux.Handle("POST /api/admin/restore", a.admin(a.apiAdminRestore))
 	return securityHeaders(mux)
@@ -292,7 +294,7 @@ func (a *App) resolve(r *http.Request) (Principal, bool) {
 	if !found || res.Disabled || strconv.Itoa(res.Ver) != parts[2] {
 		return Principal{}, false
 	}
-	return Principal{ID: res.ID, Login: res.Login, Name: res.Name, Entrance: res.Entrance, TempPW: res.TempPW, ViaDomru: parts[3] == "d"}, true
+	return Principal{ID: res.ID, Login: res.Login, Name: res.Name, Entrance: res.Entrance, TempPW: res.TempPW, ViaDomru: parts[3] == "d", Demo: res.Demo}, true
 }
 
 func sameOrigin(r *http.Request) bool {
@@ -713,6 +715,10 @@ func (a *App) apiOpen(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Слишком часто, подождите минуту"})
 			return
 		}
+	}
+	if pr.Demo {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "demo": true})
+		return
 	}
 	slog.Info("open door", "who", pr.Display(), "ip", clientIP(r))
 	if err := a.domruFor(pr).OpenDoor(r.Context(), req.Place, req.Door); err != nil {

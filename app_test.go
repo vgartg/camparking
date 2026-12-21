@@ -432,13 +432,47 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("resident not restored from own copy: %d", r.StatusCode)
 	}
 
+	// Test sign-up for the owner: off by default, then a one-time code from the residents page.
+	djar, _ := cookiejar.New(nil)
+	rc = &http.Client{Jar: djar}
+	app.win = &Window{}
+	if _, b := rpost("/join/phone", url.Values{"phone": {"+7 000 000-00-00"}}); !strings.Contains(b, "Тестовый вход выключен") {
+		t.Fatal("test sign-up works without the owner")
+	}
+	if code, _ := jsonReq(rc2, "POST", "/api/admin/demo", ``); code != 403 {
+		t.Fatal("resident turned the test sign-up on")
+	}
+	_, demo := jsonReq(c, "POST", "/api/admin/demo", ``)
+	rpost("/join/phone", url.Values{"phone": {"+7 000 000-00-00"}})
+	rpost("/join/account", url.Values{"account": {"0"}})
+	if code, _ := rpost("/join/sms", url.Values{"code": {"000000"}}); code != 400 {
+		t.Fatal("wrong test code accepted")
+	}
+	rpost("/join/sms", url.Values{"code": {demo["code"].(string)}})
+	if code, b := rpost("/join/profile", url.Values{"name": {"Тест"}, "entrance": {"2"}, "apt": {"1"}, "consent": {"yes"}}); code != 200 || !strings.Contains(b, "Временный пароль") {
+		t.Fatalf("test registration: %d", code)
+	}
+	if b := body(mustGet(t, rc, srv.URL+"/")); !strings.Contains(b, `data-camera="555"`) {
+		t.Fatal("test account does not see the owner's cameras")
+	}
+	before := opened
+	if code, res := jsonReq(rc, "POST", "/api/open", `{"place":10,"door":20}`); code != 200 || res["demo"] != true || opened != before {
+		t.Fatal("test account opened a real door")
+	}
+	for i := 0; i < 5; i++ {
+		app.demo.check("bad")
+	}
+	if app.demo.active() && app.demo.check(demo["code"].(string)) {
+		t.Fatal("test code survived 5 wrong tries")
+	}
+
 	// Deleting the account removes it for good.
 	rc = rc2
 	if code, _ := rpost("/account/delete", url.Values{"confirm": {"нет"}}); code != 400 {
 		t.Fatal("deleted without confirmation")
 	}
 	rpost("/account/delete", url.Values{"confirm": {"УДАЛИТЬ"}})
-	if list, _ := app.users.List(context.Background()); len(list) != 0 {
+	if list, _ := app.users.List(context.Background()); len(list) != 1 || !list[0].Demo {
 		t.Fatal("account not deleted")
 	}
 	if r := mustGet(t, rc2, srv.URL+"/api/parking/state"); r.StatusCode != 401 {
@@ -652,5 +686,19 @@ func TestClientIPIgnoresMadeUpForwarded(t *testing.T) {
 	r.Header.Set("X-Forwarded-For", "6.6.6.6, 94.1.2.3, 172.70.1.1, 10.0.0.5")
 	if got := clientIP(r); got != "94.1.2.3" {
 		t.Fatalf("got %s", got)
+	}
+}
+
+func TestRandInt(t *testing.T) {
+	seen := map[int]bool{}
+	for i := 0; i < 2000; i++ {
+		v := randInt(1000000)
+		if v < 0 || v >= 1000000 {
+			t.Fatal(v)
+		}
+		seen[v] = true
+	}
+	if len(seen) < 1900 {
+		t.Fatal("not random enough")
 	}
 }

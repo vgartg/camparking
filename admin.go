@@ -23,6 +23,7 @@ type residentView struct {
 	Disabled bool   `json:"disabled"`
 	LastSeen int64  `json:"last_seen,omitempty"`
 	Traffic  int64  `json:"traffic"`
+	Demo     bool   `json:"demo,omitempty"`
 }
 
 type entranceCam struct {
@@ -39,7 +40,7 @@ func (a *App) apiAdminState(w http.ResponseWriter, r *http.Request) {
 	views := make([]residentView, 0, len(list))
 	for _, u := range list {
 		views = append(views, residentView{ID: u.ID, Name: u.Name, Entrance: u.Entrance, Apt: u.Apt, Login: maskLogin(u.Login),
-			Created: u.Created, Disabled: u.Disabled, LastSeen: seen[u.ID], Traffic: traffic[u.ID]})
+			Created: u.Created, Disabled: u.Disabled, LastSeen: seen[u.ID], Traffic: traffic[u.ID], Demo: u.Demo})
 	}
 	prefs := a.prefs.Get(ctx)
 	var cams []entranceCam

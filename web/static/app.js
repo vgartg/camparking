@@ -164,7 +164,7 @@
           body: JSON.stringify({ place: +card.dataset.place, door: +card.dataset.door })
         }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
           .then(function (res) {
-            if (res.ok) { toast('Дверь открыта'); openBtn.classList.add('done'); }
+            if (res.ok) { toast(res.j.demo ? 'Тестовый аккаунт: дверь по-настоящему не открывается' : 'Дверь открыта'); openBtn.classList.add('done'); }
             else toast('Не открылось: ' + (res.j.error || 'ошибка'), true);
           })
           .catch(function () { toast('Нет связи с сервером', true); })

@@ -175,6 +175,7 @@ type Principal struct {
 	Entrance int
 	TempPW   bool
 	ViaDomru bool // signed in through Dom.ru: may set a password without the old one
+	Demo     bool // test account: sees the owner's cameras, never opens doors
 }
 
 func (p Principal) Display() string {
