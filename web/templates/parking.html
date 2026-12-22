@@ -7,6 +7,7 @@
   <div class="pk-big"><span id="pk-free">—</span><small id="pk-free-label">свободных мест</small></div>
   <div class="pk-side">
     <div id="pk-status" class="pk-status">Готовлюсь…</div>
+    <div class="pk-warn">Если часть парковочного места загорожена (машиной, деревом, человеком) или плохо видна, данные могут быть неточными: такие места сайт не отмечает свободными.</div>
     <div class="pk-buttons">
       <button class="btn red small js-refresh"><svg><use href="#i-refresh"/></svg><span>Обновить</span></button>
       {{if .Admin}}<button class="btn small js-setup"><svg><use href="#i-sliders"/></svg><span>Разметка</span></button>{{end}}
@@ -15,6 +16,7 @@
   </div>
 </section>
 
+{{if .Admin}}
 <section id="pk-settings" class="pk-editor" hidden>
   <div>
     <h2>Разметка парковки</h2>
@@ -37,6 +39,7 @@
     <button class="btn small red js-save">Сохранить</button>
   </div>
 </section>
+{{end}}
 
 <section id="pk-grid" class="pk-grid"></section>
 

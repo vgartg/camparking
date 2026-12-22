@@ -196,6 +196,15 @@
       if (Math.abs(d) < Math.max(eh * 0.5, 0.025) && c[3] > eh * 0.4 && c[3] < eh * 2.5) attached.push(c);
       else others.push(c);
     });
+    // Along the kerb neighbours barely overlap. A box mostly covering another
+    // one is the same car seen twice or a car further back: keep the box whose
+    // bottom edge sits closer to the lane.
+    if (l.k === 'p') {
+      var off = function (c) { var xc = Math.min(x1, Math.max(x0, c[0] + c[2] / 2)); return Math.abs(c[1] + c[3] - laneY(l, xc)); };
+      attached = attached.filter(function (c) {
+        return !attached.some(function (o) { return o !== c && overlapMin(o, c) > 0.45 && iou(o, c) > 0.2 && off(o) < off(c); });
+      });
+    }
     // calibrate the car size of this lane from cars standing on it right now
     var scale = 1, needAbs = 0;
     var ratios = attached.map(function (c) { return c[2] / laneLen(l, Math.min(x1, Math.max(x0, c[0] + c[2] / 2))); });
@@ -231,16 +240,15 @@
       state[i] = st;
     }
     var spots = [], hidden = [];
-    var need = l.k === 'p' ? 1.05 : Math.max(0.72, 1.0 - needAbs);
+    // a margin on top of the car size: when in doubt, rather one place less
+    var need = l.k === 'p' ? 1.12 : Math.max(0.8, 1.06 - needAbs);
     var run = -1;
     for (var j = 0; j <= SAMPLES + 1; j++) {
       var free = j <= SAMPLES && state[j] === 0;
       if (free && run < 0) run = j;
       if (!free && run >= 0) {
         var a0 = x0 + (x1 - x0) * run / SAMPLES, a1 = x0 + (x1 - x0) * (j - 1) / SAMPLES;
-        // at the frame edge a car may stick out of the picture a little
-        if (run === 0 && x0 <= 0.01) a0 -= laneLen(l, x0, scale) * 0.2;
-        if (j - 1 === SAMPLES && x1 >= 0.99) a1 += laneLen(l, x1, scale) * 0.2;
+        // only what is seen counts: a place cut by the frame edge is not free
         // pack whole cars one by one (they get smaller further away), then spread the slack
         var slots = [], x = a0;
         while (true) {
@@ -328,7 +336,6 @@
         el.querySelector('h2').textContent = c.name;
         var b = el.querySelector('.pk-count b'); b.textContent = c.free; b.classList.toggle('zero', c.free === 0);
         el.querySelector('.pk-count span').textContent = c.free ? plural(c.free, 'свободное место', 'свободных места', 'свободных мест') : 'мест нет';
-        el.querySelector('.pk-sub').textContent = c.note || '';
         grid.appendChild(el);
       });
     }
@@ -412,11 +419,8 @@
                 b.textContent = free; b.classList.toggle('zero', free === 0);
                 el.querySelector('.pk-count span').textContent = free ? plural(free, 'свободное место', 'свободных места', 'свободных мест') : 'мест нет';
               }
-              var hidden = results.some(function (r) { return r.hidden.length > SAMPLES * 0.08; });
               var carsN = results.reduce(function (s, r) { return s + r.attached.length; }, 0);
-              var note = 'машин на полосах: ' + carsN + (hidden ? ' · часть полосы загорожена, там не проверить' : '');
-              el.querySelector('.pk-sub').textContent = note;
-              if (camLanes.length) shared.push({ key: c.key, name: c.name, free: free, cars: carsN, note: note, img: frameJPEG(el.querySelector('canvas')) });
+              if (camLanes.length) shared.push({ key: c.key, name: c.name, free: free, cars: carsN, note: '', img: frameJPEG(el.querySelector('canvas')) });
             });
           }).catch(function (e) {
             failed++;
@@ -445,7 +449,9 @@
 
   refreshBtn.addEventListener('click', start);
 
-  // ---------- lane editor ----------
+  // ---------- lane editor (the owner only) ----------
+  if (ADMIN && $('pk-settings')) setupEditor();
+  function setupEditor() {
   var settings = $('pk-settings'), camSel = $('pk-cam'), camOn = $('pk-cam-on'), kindSel = $('pk-kind');
   var drawCanvas = $('pk-draw'), hint = $('pk-hint'), laneList = $('pk-lanes');
   var draftLanes = [], draftSel = [], frameImg = null, drawing = null;
@@ -545,7 +551,7 @@
     if (camOn.checked && i < 0) draftSel.push(camSel.value);
     if (!camOn.checked && i >= 0) draftSel.splice(i, 1);
   });
-  if (ADMIN) document.querySelector('.js-setup').addEventListener('click', function () {
+  document.querySelector('.js-setup').addEventListener('click', function () {
     if (!settings.hidden) { settings.hidden = true; return; }
     draftLanes = lanes.slice(); draftSel = selected.slice();
     if (selected.length) camSel.value = selected[0];
@@ -562,6 +568,7 @@
       selected = draftSel.slice(); lanes = draftLanes.slice(); settings.hidden = true; toast('Сохранено'); start();
     }).catch(function (e) { toast('Не сохранилось: ' + e.message, true); });
   });
+  }
 
   start();
 })();
