@@ -82,7 +82,7 @@
   document.querySelector('.js-demo').addEventListener('click', function () {
     post('/api/admin/demo').then(function (j) {
       var el = $('adm-demo-code'), till = new Date(j.until * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-      el.textContent = 'Откройте сайт в другом браузере или в режиме инкогнито → «Войти через Дом.ру» → телефон ' + j.phone + ' → код ' + j.code + ' (до ' + till + ')';
+      el.textContent = 'Откройте сайт в другом браузере или в режиме инкогнито → «Войти через Дом.ру» → телефон +7 (000) 000-00-00 (после +7 только нули, не 900) → договор «Тестовый» → код ' + j.code + ' (до ' + till + ')';
       el.hidden = false;
     }).catch(function (e) { toast(e.message, true); });
   });
