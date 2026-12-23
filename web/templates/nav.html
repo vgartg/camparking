@@ -9,5 +9,5 @@
   </nav>
 </header>
 {{if and .Resident .Greeting (eq .Nav "home")}}<p class="hello">Здравствуйте, {{.Greeting}}!</p>{{end}}
-{{if and .Resident .TempPW (ne .Nav "account")}}<div class="notice">У вас временный пароль от сайта. <a href="/account#password">Задайте свой</a>, чтобы входить по логину без Дом.ру.</div>{{end}}
+{{if and .Resident .TempPW (ne .Nav "account") (not .HideTempNotice)}}<div class="notice"><span>У вас временный пароль от сайта. <a href="/account#password">Задайте свой</a>, чтобы входить по логину без Дом.ру.</span><button type="button" class="icon notice-close" data-dismiss="dw_hide_tmp" title="Скрыть" aria-label="Скрыть"><svg><use href="#i-close"/></svg></button></div>{{end}}
 {{end}}

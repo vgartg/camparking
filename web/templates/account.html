@@ -1,7 +1,10 @@
 {{define "content"}}
 {{template "nav" .}}
 <section class="acc">
-  <h1>Настройки</h1>
+  <div class="acc-head">
+    <h1>Настройки</h1>
+    <form method="post" action="/logout"><button class="btn small">Выйти</button></form>
+  </div>
   <p class="muted">Логин для входа: <b>{{.Me.Login}}</b>. Войти можно и через Дом.ру — по телефону или номеру договора.</p>
 
   <div class="acc-grid">
@@ -29,11 +32,6 @@
   </div>
 
   <div class="acc-grid">
-    <form class="acc-card" method="post" action="/logout">
-      <h2>Выход</h2>
-      <p class="small-note">Выйти на этом устройстве.</p>
-      <button class="btn">Выйти</button>
-    </form>
     <form class="acc-card danger-zone" method="post" action="/account/delete">
       <h2>Удалить аккаунт</h2>
       {{if .DeleteError}}<div class="error">{{.DeleteError}}</div>{{end}}

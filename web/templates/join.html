@@ -5,8 +5,8 @@
       <h1>Готово, {{.Name}}!</h1>
       <p>Аккаунт создан. Сохраните данные для входа — пароль показывается один раз.</p>
       <div class="creds">
-        <div><small>Логин</small><code>{{.Login}}</code></div>
-        <div><small>Временный пароль</small><code>{{.Password}}</code></div>
+        <div><small>Логин</small><span class="creds-row"><code id="cred-login">{{.Login}}</code><button type="button" class="icon copy" data-copy="cred-login" title="Скопировать" aria-label="Скопировать логин"><svg class="i-copy"><use href="#i-copy"/></svg><svg class="i-done"><use href="#i-check"/></svg></button></span></div>
+        <div><small>Временный пароль</small><span class="creds-row"><code id="cred-pass">{{.Password}}</code><button type="button" class="icon copy" data-copy="cred-pass" title="Скопировать" aria-label="Скопировать пароль"><svg class="i-copy"><use href="#i-copy"/></svg><svg class="i-done"><use href="#i-check"/></svg></button></span></div>
       </div>
       <p class="small-note">Свой пароль можно задать в «Настройках». Если забудете пароль, снова войдите через Дом.ру.</p>
       <a class="btn red wide" href="/">К камерам</a>
@@ -16,14 +16,14 @@
       {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
       <form method="post" action="/join/profile" class="form">
         <label class="field plain"><span>Имя</span>
-          <input name="name" value="{{.Name}}" maxlength="40" minlength="2" placeholder="Иван" autocomplete="given-name" required autofocus></label>
+          <input name="name" value="{{.Name}}" maxlength="40" minlength="2" placeholder="Иван" autocomplete="given-name" pattern="[А-Яа-яЁё]+([ \-][А-Яа-яЁё]+)*" data-msg="Имя русскими буквами, от 2 до 40 символов" required autofocus></label>
         <fieldset class="seg"><legend>Подъезд</legend>
-          <label><input type="radio" name="entrance" value="1" {{if eq .Entrance "1"}}checked{{end}} required><span>1</span></label>
+          <label><input type="radio" name="entrance" value="1" {{if eq .Entrance "1"}}checked{{end}} data-msg="Выберите подъезд" required><span>1</span></label>
           <label><input type="radio" name="entrance" value="2" {{if eq .Entrance "2"}}checked{{end}}><span>2</span></label>
         </fieldset>
         <label class="field plain"><span>Квартира</span>
-          <input name="apt" value="{{.Apt}}" type="number" min="1" max="2000" step="1" inputmode="numeric" placeholder="57" required></label>
-        <label class="check"><input type="checkbox" name="consent" value="yes" required>
+          <input name="apt" value="{{.Apt}}" type="number" min="1" max="2000" step="1" inputmode="numeric" placeholder="57" data-msg="Номер квартиры — целое число больше нуля" required></label>
+        <label class="check"><input type="checkbox" name="consent" value="yes" data-msg="Без согласия на обработку данных аккаунт создать нельзя" required>
           <span>Даю <a href="/consent" target="_blank">согласие на обработку персональных данных</a> и ознакомлен(а) с <a href="/privacy" target="_blank">политикой обработки</a></span></label>
         <button class="btn red wide">Создать аккаунт</button>
       </form>
@@ -71,5 +71,4 @@
     {{end}}
   </section>
 </div>
-<script src="{{asset "inputs.js"}}"></script>
 {{end}}
