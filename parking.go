@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -170,8 +171,9 @@ func (a *App) apiParkingResult(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.Name = name
+		c.Note = "" // shown to everyone: nothing free-form from a browser
 		if c.Free < 0 || c.Free > 200 || c.Cars < 0 || c.Cars > 500 || len(c.Key) > 40 || len(c.Name) > 80 || len(c.Note) > 200 ||
-			len(c.Img) > parkingMaxImg || (c.Img != "" && !strings.HasPrefix(c.Img, "data:image/jpeg;base64,")) {
+			len(c.Img) > parkingMaxImg || !isJPEGDataURL(c.Img) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверные данные камеры"})
 			return
 		}
@@ -184,4 +186,18 @@ func (a *App) apiParkingResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// isJPEGDataURL accepts only a real base64 JPEG (or nothing): this picture is
+// shown to every resident, so no other content may get through.
+func isJPEGDataURL(s string) bool {
+	if s == "" {
+		return true
+	}
+	const prefix = "data:image/jpeg;base64,"
+	if !strings.HasPrefix(s, prefix) {
+		return false
+	}
+	b, err := base64.StdEncoding.DecodeString(s[len(prefix):])
+	return err == nil && len(b) > 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF
 }

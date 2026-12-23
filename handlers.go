@@ -182,7 +182,7 @@ func (a *App) routes() http.Handler {
 	mux.Handle("POST /api/admin/demo", a.admin(a.apiAdminDemo))
 	mux.Handle("POST /api/admin/residents/{id}/{action}", a.admin(a.apiAdminAction))
 	mux.Handle("POST /api/admin/restore", a.admin(a.apiAdminRestore))
-	return securityHeaders(mux)
+	return securityHeaders(a.meter(mux))
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -235,6 +235,9 @@ func (a *App) auth(next http.HandlerFunc) http.Handler {
 			a.markSeen(pr.ID)
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		if who, ok := r.Context().Value(meterKey{}).(*string); ok {
+			*who = pr.meterID()
+		}
 		next(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, pr)))
 	})
 }
@@ -243,11 +246,12 @@ func (a *App) auth(next http.HandlerFunc) http.Handler {
 func (a *App) admin(next http.HandlerFunc) http.Handler {
 	return a.auth(func(w http.ResponseWriter, r *http.Request) {
 		if !principalFrom(r).Admin {
+			// for anyone but the owner these pages do not exist
 			if strings.HasPrefix(r.URL.Path, "/api/") || r.Method != http.MethodGet {
-				http.Error(w, "forbidden", http.StatusForbidden)
+				http.Error(w, "not found", http.StatusNotFound)
 				return
 			}
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+			notFoundHome(w)
 			return
 		}
 		next(w, r)
@@ -470,6 +474,8 @@ func (a *App) pageData(r *http.Request, nav string, data map[string]any) map[str
 	data["Resident"] = !pr.Admin
 	data["Greeting"] = firstName(pr.Name)
 	data["TempPW"] = pr.TempPW
+	_, err := r.Cookie("dw_hide_tmp")
+	data["HideTempNotice"] = err == nil
 	return data
 }
 
@@ -953,4 +959,11 @@ func (a *App) apiLiveCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "session_sec": int(st.SessionMin * 60)})
+}
+
+// notFoundHome answers 404 and sends the browser to the home page.
+func notFoundHome(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusNotFound)
+	io.WriteString(w, `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><title>Страница не найдена</title></head><body><p>Страница не найдена. <a href="/">На главную</a></p></body></html>`)
 }

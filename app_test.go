@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -269,7 +270,7 @@ func TestEndToEnd(t *testing.T) {
 	if code != 200 || !strings.Contains(done, "79001234567") {
 		t.Fatalf("registration failed: %d\n%s", code, done)
 	}
-	tempPW := between(done, "Временный пароль</small><code>", "</code>")
+	tempPW := between(done, `<code id="cred-pass">`, "</code>")
 	if len(tempPW) != 14 {
 		t.Fatalf("temp password %q", tempPW)
 	}
@@ -291,15 +292,17 @@ func TestEndToEnd(t *testing.T) {
 	if code, _ := jsonReq(rc, "POST", "/api/open", `{"place":11,"door":20}`); code != 403 {
 		t.Fatal("resident opened a foreign door")
 	}
-	for _, p := range []string{"/api/diag", "/api/admin/state", "/setup"} {
-		if r := mustGet(t, rc, srv.URL+p); r.StatusCode != 403 && !strings.HasSuffix(r.Request.URL.Path, "/") {
+	for _, p := range []string{"/api/diag", "/api/admin/state", "/setup", "/admin"} {
+		r := mustGet(t, rc, srv.URL+p)
+		b := body(r)
+		if r.StatusCode != 404 || strings.Contains(b, "adm-") || strings.Contains(b, "Жители") {
 			t.Fatalf("resident reached %s: %d", p, r.StatusCode)
 		}
 	}
-	if code, _ := jsonReq(rc, "POST", "/api/admin/residents/x/block", ``); code != 403 {
+	if code, _ := jsonReq(rc, "POST", "/api/admin/residents/x/block", ``); code != 404 {
 		t.Fatal("resident used admin api")
 	}
-	if code, _ := jsonReq(rc, "POST", "/api/admin/entrances", `{}`); code != 403 {
+	if code, _ := jsonReq(rc, "POST", "/api/admin/entrances", `{}`); code != 404 {
 		t.Fatal("resident changed entrances")
 	}
 	// own view settings; parking markup is not theirs to change
@@ -394,7 +397,7 @@ func TestEndToEnd(t *testing.T) {
 	// Owner blocks the resident: all their sessions stop working.
 	_, st := jsonReq(c, "GET", "/api/admin/state", ``)
 	res0 := st["residents"].([]any)[0].(map[string]any)
-	if res0["name"] != "Иван Петров" || res0["entrance"].(float64) != 1 || res0["apt"].(float64) != 57 || strings.Contains(res0["login"].(string), "1234567") {
+	if res0["name"] != "Иван Петров" || res0["entrance"].(float64) != 1 || res0["apt"].(float64) != 57 || res0["login"] != "+79001234567" || res0["traffic"].(float64) == 0 || st["owner_traffic"].(float64) == 0 {
 		t.Fatalf("admin view wrong: %v", res0)
 	}
 	id := res0["id"].(string)
@@ -439,7 +442,7 @@ func TestEndToEnd(t *testing.T) {
 	if _, b := rpost("/join/phone", url.Values{"phone": {"+7 000 000-00-00"}}); !strings.Contains(b, "Тестовый вход выключен") {
 		t.Fatal("test sign-up works without the owner")
 	}
-	if code, _ := jsonReq(rc2, "POST", "/api/admin/demo", ``); code != 403 {
+	if code, _ := jsonReq(rc2, "POST", "/api/admin/demo", ``); code != 404 {
 		t.Fatal("resident turned the test sign-up on")
 	}
 	_, demo := jsonReq(c, "POST", "/api/admin/demo", ``)
@@ -700,5 +703,20 @@ func TestRandInt(t *testing.T) {
 	}
 	if len(seen) < 1900 {
 		t.Fatal("not random enough")
+	}
+}
+
+func TestParkingImageOnlyJPEG(t *testing.T) {
+	jpeg := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString([]byte{0xFF, 0xD8, 0xFF, 0xE0, 1, 2})
+	for s, want := range map[string]bool{
+		"": true, jpeg: true,
+		"data:image/jpeg;base64,PHN2Zz4=":           false, // <svg>
+		"javascript:alert(1)":                       false,
+		"https://example.com/x.jpg":                 false,
+		"data:image/jpeg;base64,not base64 at all!": false,
+	} {
+		if isJPEGDataURL(s) != want {
+			t.Fatalf("%q: want %v", s, want)
+		}
 	}
 }
