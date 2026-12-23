@@ -237,10 +237,17 @@ func buildItems(doors []Door, cams []Camera, p Prefs) []Item {
 	}
 	if mainKey == "" || !exists(mainKey) {
 		mainKey = ""
-		for _, it := range items { // default: first door with video that can open
-			if it.AllowOpen && it.CameraID > 0 {
+		// default: the first visible door with video that can open (a resident's
+		// own entrance), then any door with video that can open
+		for _, it := range items {
+			if it.AllowOpen && it.CameraID > 0 && !hidden[it.Key] {
 				mainKey = it.Key
 				break
+			}
+		}
+		for _, it := range items {
+			if mainKey == "" && it.AllowOpen && it.CameraID > 0 {
+				mainKey = it.Key
 			}
 		}
 	}
