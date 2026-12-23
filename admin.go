@@ -39,7 +39,7 @@ func (a *App) apiAdminState(w http.ResponseWriter, r *http.Request) {
 	seen, traffic := a.lastSeen(ctx), a.traffic.Users(ctx)
 	views := make([]residentView, 0, len(list))
 	for _, u := range list {
-		views = append(views, residentView{ID: u.ID, Name: u.Name, Entrance: u.Entrance, Apt: u.Apt, Login: maskLogin(u.Login),
+		views = append(views, residentView{ID: u.ID, Name: u.Name, Entrance: u.Entrance, Apt: u.Apt, Login: u.Login,
 			Created: u.Created, Disabled: u.Disabled, LastSeen: seen[u.ID], Traffic: traffic[u.ID], Demo: u.Demo})
 	}
 	prefs := a.prefs.Get(ctx)
@@ -54,31 +54,16 @@ func (a *App) apiAdminState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"residents": views,
-		"cameras":   cams,
-		"backup":    a.users.Backup(ctx),
-		"live":      a.gate.Stats(),
-		"traffic":   a.traffic.Month(ctx),
-		"now":       time.Now().Unix(),
+		"residents":     views,
+		"cameras":       cams,
+		"backup":        a.users.Backup(ctx),
+		"live":          a.gate.Stats(),
+		"traffic":       a.traffic.Month(ctx),
+		"owner_traffic": traffic["a"],
+		"now":           time.Now().Unix(),
 	})
 }
 
-// maskLogin hides most of a phone or contract number on the owner's screen.
-func maskLogin(l string) string {
-	r := []rune(l)
-	if len(r) <= 4 {
-		return l
-	}
-	out := make([]rune, len(r))
-	for i, c := range r {
-		if i < 2 || i >= len(r)-2 || c == '+' {
-			out[i] = c
-		} else {
-			out[i] = '•'
-		}
-	}
-	return string(out)
-}
 
 func (a *App) apiAdminAction(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()

@@ -24,15 +24,19 @@
 
   function render(st) {
     keepBackup(st.backup);
-    var t = st.traffic || {}, total = 0;
-    Object.keys(t).forEach(function (k) { total += t[k]; });
+    var t = st.traffic || {}, media = 0, residentsT = 0;
+    ['stream_admin', 'stream_res', 'snap_admin', 'snap_res'].forEach(function (k) { media += t[k] || 0; });
+    var total = Math.max(t.all || 0, media);
+    st.residents.forEach(function (u) { residentsT += u.traffic || 0; });
     var live = st.live, active = st.residents.filter(function (u) { return !u.disabled; }).length;
     $('adm-stats').innerHTML = '';
     [
       ['Жителей', active + (st.residents.length > active ? ' (+' + (st.residents.length - active) + ' заблок.)' : '')],
       ['Видео жителей сейчас', live.active + ' из ' + live.max],
       ['Видео жителей сегодня', Math.round(live.used_min) + ' из ' + Math.round(live.budget_min) + ' мин'],
-      ['Трафик за месяц', mb(total) + ' из ~100 ГБ'],
+      ['Трафик сайта за месяц', mb(total) + ' из ~100 ГБ'],
+      ['Ваш трафик', mb(st.owner_traffic || 0)],
+      ['Трафик жителей', mb(residentsT)],
     ].forEach(function (x) {
       var d = document.createElement('div'); d.className = 'adm-stat';
       d.innerHTML = '<small></small><b></b>'; d.querySelector('small').textContent = x[0]; d.querySelector('b').textContent = x[1];

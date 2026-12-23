@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -146,7 +148,7 @@ func (g *StreamGate) Stats() GateStats {
 // ---------- traffic accounting (to stay inside the free Render allowance) ----------
 
 type Traffic struct {
-	counters [4]atomic.Int64 // stream admin, stream residents, snapshots admin, snapshots residents
+	counters [len(trafficFields)]atomic.Int64 // stream admin, stream residents, snapshots admin, snapshots residents
 	store    *Store
 
 	mu     sync.Mutex
@@ -158,9 +160,10 @@ const (
 	trStreamRes
 	trSnapAdmin
 	trSnapRes
+	trAll // every response of the site: pages, scripts, the neural network, video
 )
 
-var trafficFields = [4]string{"stream_admin", "stream_res", "snap_admin", "snap_res"}
+var trafficFields = [5]string{"stream_admin", "stream_res", "snap_admin", "snap_res", "all"}
 
 func (t *Traffic) Add(kind int, n int) { t.counters[kind].Add(int64(n)) }
 
@@ -263,9 +266,6 @@ func (a *App) countTraffic(pr Principal, stream bool, n int) {
 	default:
 		a.traffic.Add(trSnapRes, n)
 	}
-	if !pr.Admin {
-		a.traffic.AddUser(pr.ID, n)
-	}
 }
 
 // ---------- last visit of residents ----------
@@ -325,4 +325,57 @@ func (t *Traffic) Month(ctx context.Context) map[string]int64 {
 		out[f] += t.counters[i].Load()
 	}
 	return out
+}
+
+// ---------- metering every response ----------
+
+type meterKey struct{}
+
+// meterID is the key of a principal in the per-user traffic counter.
+func (p Principal) meterID() string {
+	if p.Admin {
+		return "a"
+	}
+	return p.ID
+}
+
+type meteredWriter struct {
+	http.ResponseWriter
+	n int64
+}
+
+func (m *meteredWriter) Write(b []byte) (int, error) {
+	n, err := m.ResponseWriter.Write(b)
+	m.n += int64(n)
+	return n, err
+}
+
+func (m *meteredWriter) Flush() {
+	if f, ok := m.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (m *meteredWriter) Unwrap() http.ResponseWriter { return m.ResponseWriter }
+
+// meter counts the bytes of every response: overall and for the signed-in
+// person (owner or resident). Static files are counted for whoever is signed in.
+func (a *App) meter(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		who := ""
+		mw := &meteredWriter{ResponseWriter: w}
+		next.ServeHTTP(mw, r.WithContext(context.WithValue(r.Context(), meterKey{}, &who)))
+		if mw.n == 0 || a.traffic == nil {
+			return
+		}
+		a.traffic.Add(trAll, int(mw.n))
+		if who == "" && strings.HasPrefix(r.URL.Path, "/static/") {
+			if pr, ok := a.resolve(r); ok {
+				who = pr.meterID()
+			}
+		}
+		if who != "" {
+			a.traffic.AddUser(who, int(mw.n))
+		}
+	})
 }
