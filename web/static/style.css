@@ -170,10 +170,6 @@ svg.inline { width: 13px; height: 13px; fill: var(--muted); vertical-align: -2px
 
 /* ---------- parking ---------- */
 .pk-summary { display: flex; gap: 20px; align-items: center; background: var(--card); border-radius: var(--radius); padding: 20px 22px; margin-bottom: 18px; flex-wrap: wrap; }
-.pk-big { display: flex; flex-direction: column; min-width: 150px; }
-.pk-big span { font-size: 56px; font-weight: 700; line-height: 1; color: var(--ok); }
-.pk-big.none span { color: var(--red); }
-.pk-big small { color: var(--muted); margin-top: 6px; font-size: 13px; }
 .pk-side { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 220px; }
 .pk-status { color: var(--muted); font-size: 13px; }
 .pk-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -340,3 +336,9 @@ a.brand { color: var(--text); text-decoration: none; }
 .icon.copy.copied .i-done { display: block; color: #3ccf6e; }
 .acc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .acc-head form { margin: 0; }
+
+.pk-load { display: grid; gap: 7px; max-width: 520px; }
+.pk-load-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; }
+.pk-load-head small { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pk-bar { height: 6px; border-radius: 6px; background: rgba(255,255,255,.08); overflow: hidden; }
+.pk-bar i { display: block; height: 100%; width: 0; border-radius: 6px; background: linear-gradient(90deg, #b3161b, #ff4747); transition: width .25s ease; }

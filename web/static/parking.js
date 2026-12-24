@@ -5,12 +5,15 @@
   var prefs = boot.prefs || {};
   var selected = (prefs.pc || []).slice();
   var lanes = (prefs.pl || []).slice();
-  var VEHICLES = { car: 1, truck: 1, bus: 1 };
-  var MIN_SCORE = 0.3, LANE_SCORE = 0.25, NEAR_H = 0.03, SAMPLES = 300;
+  // COCO classes of YOLOX: 0 person, 2 car, 5 bus, 7 truck
+  var PERSON = 0, VEHICLES = { 2: 1, 5: 1, 7: 1 };
+  var MIN_SCORE = 0.35, LANE_SCORE = 0.25, NEAR_H = 0.03, SAMPLES = 300;
+  var ORT_DIR = '/static/vendor/ort-1.31.1/', MODEL_URL = '/static/models/yolox-tiny/yolox_tiny.onnx', NET = 416;
   var ADMIN = !!boot.admin;
 
   var $ = function (id) { return document.getElementById(id); };
-  var statusEl = $('pk-status'), freeEl = $('pk-free'), freeLabel = $('pk-free-label'), grid = $('pk-grid');
+  var statusEl = $('pk-status'), grid = $('pk-grid');
+  var loadBox = $('pk-load'), loadText = $('pk-load-text'), loadBar = $('pk-load-bar'), loadEta = $('pk-load-eta');
   var toastEl = $('toast'), toastTimer;
   function toast(text, bad) {
     toastEl.textContent = text; toastEl.className = 'toast' + (bad ? ' bad' : ''); toastEl.hidden = false;
@@ -72,23 +75,108 @@
   // visible height of a car standing on the lane, from its length along the lane
   function carH(l, len, aspect) { return l.k === 'p' ? len * aspect / 2.3 : len * aspect * 0.8; }
 
-  // ---------- detection ----------
+  // ---------- progress bar ----------
+  function progress(text, frac, etaSec) {
+    loadBox.hidden = false;
+    loadText.textContent = text;
+    loadBar.style.width = Math.round(Math.max(0, Math.min(1, frac)) * 100) + '%';
+    loadEta.textContent = etaSec == null ? '' : etaSec < 1.5 ? 'почти готово' : 'осталось ≈ ' + Math.ceil(etaSec) + ' с';
+  }
+  function progressDone() { loadBox.hidden = true; }
+
+  // ---------- the neural network (YOLOX-tiny, Apache-2.0) ----------
+  // Downloads the model and the runtime with a progress bar. The browser keeps
+  // both in its cache, so this happens once per browser, not on every visit.
+  function fetchBytes(url, onBytes) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error('не загрузилось: ' + url.split('/').pop());
+      var size = +(r.headers.get('X-Size') || 0);
+      if (!r.body || !r.body.getReader) return r.arrayBuffer().then(function (b) { onBytes(b.byteLength, size || b.byteLength); return b; });
+      var reader = r.body.getReader(), chunks = [], got = 0;
+      return (function pump() {
+        return reader.read().then(function (x) {
+          if (x.done) {
+            var out = new Uint8Array(got), off = 0;
+            chunks.forEach(function (c) { out.set(c, off); off += c.length; });
+            return out.buffer;
+          }
+          chunks.push(x.value); got += x.value.length; onBytes(got, size);
+          return pump();
+        });
+      })();
+    });
+  }
   var modelPromise = null;
   function getModel() {
-    if (!modelPromise) {
-      statusEl.textContent = 'Загружаю нейросеть (≈18 МБ, только в первый раз)…';
-      modelPromise = tf.ready().then(function () {
-        return cocoSsd.load({ base: 'lite_mobilenet_v2', modelUrl: '/static/models/ssdlite/model.json' });
-      }).catch(function (e) { modelPromise = null; throw e; });
-    }
+    if (modelPromise) return modelPromise;
+    var t0 = Date.now(), got = { w: 0, m: 0 }, size = { w: 15e6, m: 20.2e6 }, shown = false;
+    var tick = function () {
+      var all = got.w + got.m, total = size.w + size.m, el = (Date.now() - t0) / 1000;
+      if (!shown && el < 0.4) return; // from the cache: no bar at all
+      shown = true;
+      var speed = all / Math.max(el, 0.2);
+      progress('Загружаю нейросеть для анализа парковки — только в первый раз', all / total, speed > 0 ? (total - all) / speed : null);
+    };
+    var timer = setInterval(tick, 250);
+    var on = function (k) { return function (n, s) { got[k] = n; if (s) size[k] = s; }; };
+    modelPromise = Promise.all([fetchBytes(ORT_DIR + 'ort-wasm-simd-threaded.wasm', on('w')), fetchBytes(MODEL_URL, on('m'))])
+      .then(function (bin) {
+        progress('Запускаю нейросеть…', 1, null);
+        ort.env.wasm.wasmPaths = ORT_DIR;
+        ort.env.wasm.wasmBinary = bin[0];
+        ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)) : 1;
+        return ort.InferenceSession.create(new Uint8Array(bin[1]), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+      })
+      .finally(function () { clearInterval(timer); })
+      .catch(function (e) { modelPromise = null; progressDone(); throw e; });
     return modelPromise;
+  }
+
+  // One tile through the network: letterbox to 416x416 (grey padding, BGR,
+  // 0..255 as YOLOX expects), then decode boxes from the three grids.
+  var netCanvas = document.createElement('canvas');
+  netCanvas.width = netCanvas.height = NET;
+  var netCtx = netCanvas.getContext('2d', { willReadFrequently: true });
+  function runTile(session, img, t, minScore) {
+    var r = NET / Math.max(t[2], t[3]);
+    netCtx.fillStyle = 'rgb(114,114,114)'; netCtx.fillRect(0, 0, NET, NET);
+    netCtx.drawImage(img, t[0], t[1], t[2], t[3], 0, 0, t[2] * r, t[3] * r);
+    var px = netCtx.getImageData(0, 0, NET, NET).data, n = NET * NET, data = new Float32Array(3 * n);
+    for (var i = 0; i < n; i++) { data[i] = px[i * 4 + 2]; data[n + i] = px[i * 4 + 1]; data[2 * n + i] = px[i * 4]; }
+    var feeds = {}; feeds[session.inputNames[0]] = new ort.Tensor('float32', data, [1, 3, NET, NET]);
+    return session.run(feeds).then(function (res) {
+      var o = res[session.outputNames[0]].data, stride = 85, out = [], row = 0;
+      [8, 16, 32].forEach(function (st) {
+        var g = NET / st;
+        for (var gy = 0; gy < g; gy++) for (var gx = 0; gx < g; gx++, row++) {
+          var k = row * stride, obj = o[k + 4];
+          if (obj < minScore) continue;
+          var best = -1, bs = 0;
+          for (var c = 0; c < 80; c++) { var v = o[k + 5 + c]; if (v > bs) { bs = v; best = c; } }
+          var score = obj * bs;
+          if (score < minScore || (best !== PERSON && !VEHICLES[best])) continue;
+          var cx = (o[k] + gx) * st, cy = (o[k + 1] + gy) * st, w = Math.exp(o[k + 2]) * st, h = Math.exp(o[k + 3]) * st;
+          out.push({ cls: best === PERSON ? 'person' : 'car', score: score, bbox: [(cx - w / 2) / r, (cy - h / 2) / r, w / r, h / r] });
+        }
+      });
+      return nms(out, 0.5);
+    });
+  }
+  function nms(list, thr) {
+    list.sort(function (a, b) { return b.score - a.score; });
+    var keep = [];
+    list.forEach(function (d) {
+      for (var i = 0; i < keep.length; i++) if (keep[i].cls === d.cls && iou(keep[i].bbox, d.bbox) > thr) return;
+      keep.push(d);
+    });
+    return keep;
   }
 
   // Tiles: the whole lower frame (large and small) plus close-up strips along
   // every lane, so cars on the lanes are seen big enough not to be missed.
   function tilesFor(W, H, camLanes) {
     var tiles = [], top = H * 0.22;
-    [[2, 1], [4, 2]].forEach(function (g) {
+    [[2, 1], [4, 2]].forEach(function (g) {  // the 4x2 tiles are about native size for a 416 input
       var cols = g[0], rows = g[1], tw = W / cols, th = (H - top) / rows;
       for (var r = 0; r < rows; r++) for (var k = 0; k < cols; k++) {
         var sx = Math.max(0, k * tw - tw * 0.18), sy = Math.max(top, top + r * th - th * 0.18);
@@ -116,26 +204,23 @@
     return tiles;
   }
 
-  function detectFrame(model, img, camLanes) {
+  function detectFrame(session, img, camLanes, onTile) {
     var W = img.naturalWidth, H = img.naturalHeight;
-    var tiles = tilesFor(W, H, camLanes);
-    var canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'), raw = [], people = [];
+    var tiles = tilesFor(W, H, camLanes), raw = [], people = [], done = 0;
     return tiles.reduce(function (p, tile) {
       return p.then(function () {
-        var t = tile.r, s = 640 / Math.max(t[2], t[3]);
-        canvas.width = Math.round(t[2] * s); canvas.height = Math.round(t[3] * s);
-        ctx.drawImage(img, t[0], t[1], t[2], t[3], 0, 0, canvas.width, canvas.height);
-        return model.detect(canvas, 100, tile.score).then(function (preds) {
+        var t = tile.r;
+        return runTile(session, img, t, tile.score).then(function (preds) {
           preds.forEach(function (pr) {
-            var b = [(t[0] + pr.bbox[0] / s) / W, (t[1] + pr.bbox[1] / s) / H, pr.bbox[2] / s / W, pr.bbox[3] / s / H];
-            if (pr.class === 'person') { people.push(b); return; }
-            if (!VEHICLES[pr.class]) return;
+            var bb = pr.bbox, b = [(t[0] + bb[0]) / W, (t[1] + bb[1]) / H, bb[2] / W, bb[3] / H];
+            if (pr.cls === 'person') { people.push(b); return; }
             // a box touching an inner tile edge is a cut-off car: another tile sees it whole
-            var eps = 3;
-            var cut = (pr.bbox[0] < eps && t[0] > 1) || (pr.bbox[0] + pr.bbox[2] > canvas.width - eps && t[0] + t[2] < W - 1) ||
-              (pr.bbox[1] < eps && t[1] > 1) || (pr.bbox[1] + pr.bbox[3] > canvas.height - eps && t[1] + t[3] < H - 1);
+            var eps = 3 * Math.max(t[2], t[3]) / NET;
+            var cut = (bb[0] < eps && t[0] > 1) || (bb[0] + bb[2] > t[2] - eps && t[0] + t[2] < W - 1) ||
+              (bb[1] < eps && t[1] > 1) || (bb[1] + bb[3] > t[3] - eps && t[1] + t[3] < H - 1);
             raw.push({ b: b, s: pr.score, cut: cut });
           });
+          if (onTile) onTile(++done, tiles.length);
         });
       });
     }, Promise.resolve()).then(function () { return { cars: mergeBoxes(raw, W / H), people: people }; });
@@ -312,20 +397,13 @@
     return h + ' ' + plural(h, 'час', 'часа', 'часов') + ' назад';
   }
   function atTime(unix) { return new Date(unix * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); }
-  function setTotal(total) {
-    freeEl.textContent = String(total);
-    freeLabel.textContent = plural(total, 'свободное место', 'свободных места', 'свободных мест');
-    document.querySelector('.pk-big').classList.toggle('none', total === 0);
-  }
   var refreshBtn = document.querySelector('.js-refresh');
 
   // Shows the shared result of the last check (made by anyone) without new requests to the cameras.
   function showShared(st) {
     var last = st.last;
     grid.innerHTML = '';
-    if (!last) { freeEl.textContent = '—'; freeLabel.textContent = 'ещё не проверяли'; }
-    else {
-      setTotal(last.total);
+    if (last) {
       last.cams.forEach(function (c) {
         var el = document.createElement('article');
         el.className = 'pk-card';
@@ -340,7 +418,7 @@
       });
     }
     var now = Date.now() / 1000, msg = '';
-    if (last) msg = 'Парковку проверяли ' + ago(now - last.at) + ' (в ' + atTime(last.at) + '), свободных мест: ' + last.total + '.';
+    if (last) msg = 'Парковку проверяли ' + ago(now - last.at) + ' (в ' + atTime(last.at) + ').';
     if (st.running_by) msg += ' Сейчас идёт новая проверка — обновите страницу через минуту.';
     else if (st.next_allowed) msg += ' Следующую проверку можно запустить в ' + atTime(st.next_allowed) + '.';
     statusEl.textContent = msg || 'Нажмите «Обновить», чтобы проверить парковку.';
@@ -381,7 +459,6 @@
     var list = selected.map(camByKey).filter(Boolean);
     grid.innerHTML = '';
     if (!list.length) {
-      freeEl.textContent = '—'; freeLabel.textContent = 'камеры не выбраны';
       statusEl.textContent = 'Нажмите «Разметка», выберите уличные камеры и отметьте полосы парковки.';
       return;
     }
@@ -395,15 +472,21 @@
       return el;
     });
     running = true;
-    var total = 0, failed = 0, noLanes = 0;
+    var total = 0, failed = 0, noLanes = 0, t0 = 0;
     getModel().then(function (model) {
+      t0 = Date.now();
       return list.reduce(function (p, c, idx) {
         return p.then(function () {
           var el = cards[idx], badge = el.querySelector('.badge'), camLanes = lanesOf(c.key);
           statusEl.textContent = 'Ищу машины: камера ' + (idx + 1) + ' из ' + list.length + '…';
+          var step = function (d, n) {
+            var frac = (idx + d / n) / list.length, el = (Date.now() - t0) / 1000;
+            progress('Ищу машины: камера ' + (idx + 1) + ' из ' + list.length, frac, frac > 0.03 ? el / frac - el : null);
+          };
+          step(0, 1);
           badge.textContent = 'анализ…';
           return loadFrame(c).then(function (img) {
-            return detectFrame(model, img, camLanes).then(function (det) {
+            return detectFrame(model, img, camLanes, step).then(function (det) {
               var aspect = img.naturalWidth / img.naturalHeight;
               lastCars[c.key] = det.cars;
               var results = camLanes.map(function (l) { return analyzeLane(l, det.cars, det.people, aspect); });
@@ -431,7 +514,7 @@
         });
       }, Promise.resolve());
     }).then(function () {
-      setTotal(total);
+      progressDone();
       statusEl.textContent = 'Обновлено в ' + hhmm() + (failed ? ' · не удалось проверить камер: ' + failed : '') +
         (noLanes ? ' · без разметки камер: ' + noLanes : '') + '.';
       if (token && shared.length && failed < list.length) {
@@ -440,6 +523,7 @@
           .then(function (st) { if (!ADMIN && st.next_allowed) statusEl.textContent += ' Следующую проверку можно запустить в ' + atTime(st.next_allowed) + '.'; refreshBtn.disabled = !st.can_check; });
       }
     }).catch(function (e) {
+      progressDone();
       statusEl.textContent = 'Не удалось запустить распознавание: ' + e.message;
       console.error('[parking]', e);
     }).finally(function () {

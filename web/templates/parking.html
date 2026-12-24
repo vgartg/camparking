@@ -4,9 +4,12 @@
 {{if .Error}}<div class="error">Не удалось загрузить камеры: {{.Error}}</div>{{end}}
 
 <section class="pk-summary">
-  <div class="pk-big"><span id="pk-free">—</span><small id="pk-free-label">свободных мест</small></div>
   <div class="pk-side">
     <div id="pk-status" class="pk-status">Готовлюсь…</div>
+    <div id="pk-load" class="pk-load" hidden>
+      <div class="pk-load-head"><span id="pk-load-text"></span><small id="pk-load-eta"></small></div>
+      <div class="pk-bar"><i id="pk-load-bar"></i></div>
+    </div>
     <div class="pk-warn">Если часть парковочного места загорожена (машиной, деревом, человеком) или плохо видна, данные могут быть неточными: такие места сайт не отмечает свободными.</div>
     <div class="pk-buttons">
       <button class="btn red small js-refresh"><svg><use href="#i-refresh"/></svg><span>Обновить</span></button>
@@ -45,7 +48,6 @@
 
 <div id="toast" class="toast" hidden></div>
 <script type="application/json" id="boot">{{.Boot}}</script>
-<script src="{{asset "vendor/tf.min.js"}}"></script>
-<script src="{{asset "vendor/coco-ssd.min.js"}}"></script>
+<script src="{{asset "vendor/ort-1.31.1/ort.wasm.min.js"}}"></script>
 <script src="{{asset "parking.js"}}"></script>
 {{end}}
