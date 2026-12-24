@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"embed"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -128,6 +131,9 @@ func (a *App) routes() http.Handler {
 				w.Header().Set("Cache-Control", "no-cache")
 			}
 		}
+		if serveGzipped(w, r, static) {
+			return
+		}
 		files.ServeHTTP(w, r)
 	}))
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
@@ -188,12 +194,18 @@ func (a *App) routes() http.Handler {
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		h.Set("X-Robots-Tag", "noindex, nofollow")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		if r.URL.Path == "/parking" {
+			// cross-origin isolation lets the neural network use several CPU threads
+			h.Set("Cross-Origin-Opener-Policy", "same-origin")
+			h.Set("Cross-Origin-Embedder-Policy", "require-corp")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -966,4 +978,39 @@ func notFoundHome(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusNotFound)
 	io.WriteString(w, `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><title>Страница не найдена</title></head><body><p>Страница не найдена. <a href="/">На главную</a></p></body></html>`)
+}
+
+// serveGzipped serves big files (the neural network and its runtime) that are
+// kept gzipped in the repository: as they are to browsers that accept gzip,
+// unpacked on the fly to the rest. X-Size tells the real size for progress bars.
+func serveGzipped(w http.ResponseWriter, r *http.Request, static fs.FS) bool {
+	name := strings.TrimPrefix(r.URL.Path, "/static/")
+	if !strings.HasSuffix(name, ".wasm") && !strings.HasSuffix(name, ".onnx") {
+		return false
+	}
+	data, err := fs.ReadFile(static, name+".gz")
+	if err != nil || len(data) < 18 {
+		return false
+	}
+	h := w.Header()
+	h.Set("Vary", "Accept-Encoding")
+	h.Set("X-Size", strconv.FormatUint(uint64(binary.LittleEndian.Uint32(data[len(data)-4:])), 10))
+	if strings.HasSuffix(name, ".wasm") {
+		h.Set("Content-Type", "application/wasm")
+	} else {
+		h.Set("Content-Type", "application/octet-stream")
+	}
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		h.Set("Content-Encoding", "gzip")
+		h.Set("Content-Length", strconv.Itoa(len(data)))
+		w.Write(data)
+		return true
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		http.Error(w, "broken file", http.StatusInternalServerError)
+		return true
+	}
+	io.Copy(w, zr)
+	return true
 }
