@@ -43,6 +43,8 @@
       $('adm-stats').appendChild(d);
     });
 
+    if (st.last_backup) $('bk-last').textContent = 'Последняя копия: ' + when(st.last_backup, st.now) + '. Делаются каждые 6 часов';
+    else $('bk-last').textContent = 'Копий ещё не было. Первая появится в течение 6 часов';
     var tb = $('adm-list'); tb.innerHTML = '';
     if (!st.residents.length) { tb.innerHTML = '<tr><td colspan="7" class="muted">Пока никто не зарегистрировался. Дайте соседям ссылку на сайт — вход через Дом.ру.</td></tr>'; }
     st.residents.forEach(function (u) {
@@ -103,4 +105,40 @@
   try { saved = localStorage.getItem(BACKUP_KEY); } catch (e) {}
   (saved ? post('/api/admin/restore', { blob: saved }).then(function (j) { if (j.restored) toast('Список жителей восстановлен из резервной копии'); }).catch(function () {}) : Promise.resolve())
     .then(load);
+
+  // ---------- parking mistake reports ----------
+  var KINDS = { taken: 'Отмечено свободным, а там занято', missed: 'Свободно, а место не найдено', other: 'Другое' };
+  function loadReports() {
+    fetch('/api/admin/reports').then(function (r) { return r.json(); }).then(function (j) {
+      var list = $('rep-list'), reps = j.reports || [];
+      $('rep-count').textContent = reps.length ? '· ' + reps.length : '';
+      list.innerHTML = '';
+      if (!reps.length) { list.innerHTML = '<p class="muted">Сообщений нет.</p>'; return; }
+      reps.forEach(function (rp) {
+        var el = document.createElement('div'); el.className = 'rep';
+        el.innerHTML = '<div class="rep-pic"><img alt=""></div><div class="rep-info"><div class="rep-kind"></div><div class="rep-meta"></div><div class="rep-text"></div><div><button class="btn small flat danger">Удалить</button></div></div>';
+        el.querySelector('img').src = rp.img;
+        el.querySelector('img').addEventListener('click', function () { el.classList.toggle('big'); });
+        el.querySelector('.rep-kind').textContent = (KINDS[rp.kind] || rp.kind) + (rp.has_point ? '' : ' (без отметки на снимке)');
+        el.querySelector('.rep-meta').textContent = rp.cam_name + ' · ' + rp.by + ' · ' + new Date(rp.at * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        el.querySelector('.rep-text').textContent = rp.comment || '';
+        el.querySelector('button').addEventListener('click', function () {
+          post('/api/admin/reports/' + encodeURIComponent(rp.id) + '/delete').then(loadReports).catch(function (e) { toast(e.message, true); });
+        });
+        list.appendChild(el);
+      });
+      if (location.hash === '#reports') $('rep-fold').open = true;
+    }).catch(function () { $('rep-list').innerHTML = '<p class="muted">Не удалось загрузить.</p>'; });
+  }
+  loadReports();
+
+  $('bk-file').addEventListener('change', function () {
+    var f = this.files[0]; this.value = '';
+    if (!f) return;
+    f.text().then(function (txt) {
+      return fetch('/api/admin/restore-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: txt });
+    }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'ошибка'); return j; }); })
+      .then(function (j) { toast('Готово: вернулось жителей — ' + j.added + (j.prefs ? ', настройки камер восстановлены' : '')); load(); })
+      .catch(function (e) { toast('Не получилось: ' + e.message, true); });
+  });
 })();

@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -51,6 +52,10 @@ type App struct {
 	gate    *StreamGate
 	traffic *Traffic
 	parking *ParkingShared
+	reports *ReportsStore
+
+	backupHashKey []byte
+	lastBackup    atomic.Int64
 
 	devMu    sync.Mutex
 	devAt    time.Time
@@ -89,23 +94,25 @@ func newApp(cfg Config) (*App, error) {
 		return nil, err
 	}
 	a := &App{
-		cfg:       cfg,
-		sessions:  &Sessions{key: cfg.deriveKey("session"), secure: !cfg.InsecureDev},
-		limiter:   newLimiter(),
-		store:     store,
-		prefs:     &PrefsStore{store: store},
-		domru:     newDomru(cfg.DomruBaseURL, store),
-		pages:     map[string]*template.Template{},
-		snapCache: map[string]*snapEntry{},
-		users:     &UsersStore{store: store, signKey: cfg.deriveKey("users-backup")},
-		gate:      newStreamGate(3, 3*time.Minute, time.Minute, time.Duration(cfg.ResidentLiveMinutes)*time.Minute),
-		traffic:   &Traffic{store: store},
-		parking:   &ParkingShared{store: store},
-		seen:      map[string]time.Time{},
-		seenSave:  map[string]time.Time{},
-		accounts:  map[string]*account{},
-		joins:     &joins{m: map[string]*joinState{}},
-		win:       &Window{},
+		cfg:           cfg,
+		sessions:      &Sessions{key: cfg.deriveKey("session"), secure: !cfg.InsecureDev},
+		limiter:       newLimiter(),
+		store:         store,
+		prefs:         &PrefsStore{store: store},
+		domru:         newDomru(cfg.DomruBaseURL, store),
+		pages:         map[string]*template.Template{},
+		snapCache:     map[string]*snapEntry{},
+		users:         &UsersStore{store: store, signKey: cfg.deriveKey("users-backup")},
+		gate:          newStreamGate(3, 3*time.Minute, time.Minute, time.Duration(cfg.ResidentLiveMinutes)*time.Minute),
+		traffic:       &Traffic{store: store},
+		parking:       &ParkingShared{store: store},
+		reports:       &ReportsStore{store: store},
+		backupHashKey: cfg.deriveKey("backup-hash"),
+		seen:          map[string]time.Time{},
+		seenSave:      map[string]time.Time{},
+		accounts:      map[string]*account{},
+		joins:         &joins{m: map[string]*joinState{}},
+		win:           &Window{},
 	}
 	for _, p := range []string{"login", "setup", "home", "parking", "admin", "join", "account", "privacy", "consent"} {
 		t, err := template.New("").Funcs(template.FuncMap{"asset": assetURL, "version": appVersion, "year": func() int { return time.Now().In(moscow).Year() }}).ParseFS(templateFS, "web/templates/layout.html", "web/templates/nav.html", "web/templates/"+p+".html")
@@ -142,6 +149,7 @@ func (a *App) routes() http.Handler {
 		w.Header().Set("Cache-Control", "public, max-age=604800")
 		w.Write(data)
 	})
+	mux.HandleFunc("GET /api/backup", a.apiBackup)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /login", a.loginPage)
 	mux.HandleFunc("POST /login", a.loginSubmit)
@@ -172,6 +180,7 @@ func (a *App) routes() http.Handler {
 	mux.Handle("GET /api/parking/state", a.auth(a.apiParkingState))
 	mux.Handle("POST /api/parking/claim", a.auth(a.apiParkingClaim))
 	mux.Handle("POST /api/parking/result", a.auth(a.apiParkingResult))
+	mux.Handle("POST /api/parking/report", a.auth(a.apiParkingReport))
 
 	// owner only
 	mux.Handle("GET /setup", a.admin(a.setupPage))
@@ -188,6 +197,9 @@ func (a *App) routes() http.Handler {
 	mux.Handle("POST /api/admin/demo", a.admin(a.apiAdminDemo))
 	mux.Handle("POST /api/admin/residents/{id}/{action}", a.admin(a.apiAdminAction))
 	mux.Handle("POST /api/admin/restore", a.admin(a.apiAdminRestore))
+	mux.Handle("GET /api/admin/reports", a.admin(a.apiAdminReports))
+	mux.Handle("POST /api/admin/restore-file", a.admin(a.apiAdminRestoreFile))
+	mux.Handle("POST /api/admin/reports/{id}/delete", a.admin(a.apiAdminReportDelete))
 	return securityHeaders(a.meter(mux))
 }
 

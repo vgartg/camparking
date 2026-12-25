@@ -60,6 +60,7 @@ func (a *App) apiAdminState(w http.ResponseWriter, r *http.Request) {
 		"live":          a.gate.Stats(),
 		"traffic":       a.traffic.Month(ctx),
 		"owner_traffic": traffic["a"],
+		"last_backup":   a.lastBackupAt(r.Context()),
 		"now":           time.Now().Unix(),
 	})
 }

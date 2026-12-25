@@ -25,6 +25,20 @@
     </table>
   </div>
 
+  <details class="fold" id="rep-fold">
+    <summary><span><b>Ошибки парковки <span id="rep-count" class="rep-count"></span></b><small>Что жители отметили на снимках: поправьте разметку и удалите сообщение</small></span><svg class="fold-arrow" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>
+    <div class="fold-body"><div id="rep-list" class="rep-list"><p class="muted">Загрузка…</p></div></div>
+  </details>
+
+  <details class="fold">
+    <summary><span><b>Резервные копии</b><small id="bk-last">Каждые 6 часов, в ваш закрытый репозиторий на GitHub</small></span><svg class="fold-arrow" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>
+    <div class="fold-body">
+      <p class="muted">Раз в 6 часов GitHub забирает с сайта копию жителей, настроек камер и разметки парковки и кладёт её в закрытый репозиторий <b>camparking-backups</b>. Копия зашифрована ключом, который есть только у вас: <code>~/camparking-backup-key.txt</code>. Сохраните его ещё и в менеджер паролей: без ключа копию не открыть.</p>
+      <p class="muted">Чтобы восстановить, расшифруйте файл (<code>go run . decrypt-backup ~/camparking-backup-key.txt &lt; файл.cpb &gt; backup.json</code>) и загрузите его сюда. Восстановление ничего не затирает: вернутся только пропавшие жители, а настройки и разметка — только если их сейчас нет.</p>
+      <label class="btn small"><input type="file" id="bk-file" accept=".json,application/json" hidden><span>Восстановить из файла</span></label>
+    </div>
+  </details>
+
   <details class="fold">
     <summary><span><b>Камеры по подъездам</b><small>Что скрыть новым жителям каждого подъезда по умолчанию</small></span><svg class="fold-arrow" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>
     <div class="fold-body">
