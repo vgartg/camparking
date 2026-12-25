@@ -435,7 +435,8 @@
         var el = document.createElement('article');
         el.className = 'pk-card';
         el.innerHTML = '<div class="pk-frame"><img alt=""><span class="badge"></span></div>' +
-          '<div class="pk-info"><h2></h2><div class="pk-count"><b></b><span></span></div><div class="pk-sub"></div></div>';
+          '<div class="pk-info"><div class="pk-head"><h2></h2>' + '<button type="button" class="pk-report-btn js-report"><svg><use href="#i-flag"/></svg><span>Здесь ошибка</span></button>' + '</div><div class="pk-count"><b></b><span></span></div><div class="pk-sub"></div></div>';
+        el.dataset.key = c.key; el.dataset.at = last.at;
         if (c.img) el.querySelector('img').src = c.img;
         el.querySelector('.badge').textContent = atTime(last.at);
         el.querySelector('h2').textContent = c.name;
@@ -497,7 +498,8 @@
       var el = document.createElement('article');
       el.className = 'pk-card';
       el.innerHTML = '<div class="pk-frame"><canvas></canvas><span class="badge">ожидание</span></div>' +
-        '<div class="pk-info"><h2></h2><div class="pk-count"><b>—</b><span></span></div><div class="pk-sub"></div></div>';
+        '<div class="pk-info"><div class="pk-head"><h2></h2>' + '<button type="button" class="pk-report-btn js-report"><svg><use href="#i-flag"/></svg><span>Здесь ошибка</span></button>' + '</div><div class="pk-count"><b>—</b><span></span></div><div class="pk-sub"></div></div>';
+      el.dataset.key = c.key; el.dataset.at = Math.round(Date.now() / 1000);
       el.querySelector('h2').textContent = c.name;
       grid.appendChild(el);
       return el;
@@ -573,6 +575,8 @@
   }
   function closeViewer() { viewer.hidden = true; viewerImg.src = ''; viewerImg.classList.remove('zoomed'); document.body.classList.remove('no-scroll'); }
   grid.addEventListener('click', function (e) {
+    var rb = e.target.closest('.js-report');
+    if (rb) { openReport(rb.closest('.pk-card')); return; }
     var frame = e.target.closest('.pk-frame');
     if (!frame) return;
     var card = frame.closest('.pk-card'), title = card.querySelector('h2').textContent;
@@ -583,6 +587,64 @@
   viewerImg.addEventListener('click', function (e) { e.stopPropagation(); viewerImg.classList.toggle('zoomed'); });
   viewer.addEventListener('click', closeViewer);
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !viewer.hidden) closeViewer(); });
+
+  // ---------- "here is a mistake": a point on the picture + what is wrong ----------
+  var rep = $('pk-report'), repCanvas = $('pk-report-canvas'), repCard = null, repImg = null, repPt = null;
+  function frameSource(card) {
+    var img = card.querySelector('.pk-frame img'), cv = card.querySelector('.pk-frame canvas');
+    if (img && img.src && img.naturalWidth) return img;
+    if (cv && cv.width > 1) return cv;
+    return null;
+  }
+  function drawReport() {
+    var ctx = repCanvas.getContext('2d'), w = repCanvas.width, h = repCanvas.height;
+    ctx.drawImage(repImg, 0, 0, w, h);
+    if (!repPt) return;
+    var x = repPt[0] * w, y = repPt[1] * h, r = Math.max(14, w / 30);
+    ctx.lineWidth = Math.max(3, w / 220); ctx.strokeStyle = '#ff4646';
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x - r * 1.6, y); ctx.lineTo(x - r * 0.6, y); ctx.moveTo(x + r * 0.6, y); ctx.lineTo(x + r * 1.6, y);
+    ctx.moveTo(x, y - r * 1.6); ctx.lineTo(x, y - r * 0.6); ctx.moveTo(x, y + r * 0.6); ctx.lineTo(x, y + r * 1.6); ctx.stroke();
+  }
+  function openReport(card) {
+    var src = frameSource(card);
+    if (!src) { toast('Дождитесь, пока камера проверится', true); return; }
+    repCard = card; repImg = src; repPt = null;
+    var W = src.naturalWidth || src.width, H = src.naturalHeight || src.height, s = Math.min(1, 960 / W);
+    repCanvas.width = Math.round(W * s); repCanvas.height = Math.round(H * s);
+    $('pk-report-title').textContent = card.querySelector('h2').textContent;
+    $('pk-report-text').value = '';
+    rep.querySelectorAll('input[name=kind]').forEach(function (r, i) { r.checked = i === 0; });
+    $('pk-report-err').textContent = '';
+    drawReport();
+    rep.hidden = false; document.body.classList.add('no-scroll');
+  }
+  function closeReport() { rep.hidden = true; repImg = null; document.body.classList.remove('no-scroll'); }
+  repCanvas.addEventListener('click', function (e) {
+    var r = repCanvas.getBoundingClientRect();
+    repPt = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+    $('pk-report-err').textContent = '';
+    drawReport();
+  });
+  rep.querySelectorAll('.js-report-close').forEach(function (b) { b.addEventListener('click', closeReport); });
+  rep.addEventListener('click', function (e) { if (e.target === rep) closeReport(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !rep.hidden) closeReport(); });
+  $('pk-report-send').addEventListener('click', function () {
+    var kind = rep.querySelector('input[name=kind]:checked').value, text = $('pk-report-text').value.trim();
+    if (kind !== 'other' && !repPt) { $('pk-report-err').textContent = 'Нажмите на снимке, где именно ошибка'; return; }
+    if (kind === 'other' && !repPt && !text) { $('pk-report-err').textContent = 'Отметьте место на снимке или напишите, что не так'; return; }
+    var q = 0.75, url = repCanvas.toDataURL('image/jpeg', q);
+    while (url.length > 290000 && q > 0.3) { q -= 0.1; url = repCanvas.toDataURL('image/jpeg', q); }
+    var btn = this; btn.disabled = true;
+    fetch('/api/parking/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      cam: repCard.dataset.key, kind: kind, x: repPt ? repPt[0] : 0, y: repPt ? repPt[1] : 0, has_point: !!repPt,
+      comment: text, result_at: +repCard.dataset.at || 0, img: url
+    }) }).then(function (r) {
+      return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'ошибка'); });
+    }).then(function () { closeReport(); toast('Спасибо! Сообщение отправлено, разметку поправим'); })
+      .catch(function (e) { $('pk-report-err').textContent = 'Не отправилось: ' + e.message; })
+      .then(function () { btn.disabled = false; });
+  });
 
   // ---------- lane editor (the owner only) ----------
   if (ADMIN && $('pk-settings')) setupEditor();

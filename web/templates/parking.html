@@ -47,6 +47,23 @@
 
 <section id="pk-grid" class="pk-grid"></section>
 
+<div id="pk-report" class="modal" hidden>
+  <div class="modal-box" role="dialog" aria-labelledby="pk-report-h">
+    <div class="modal-head"><h2 id="pk-report-h">Ошибка на камере «<span id="pk-report-title"></span>»</h2><button type="button" class="icon js-report-close" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></div>
+    <p class="muted">1. Нажмите на снимке, где ошибка: там появится красный прицел.</p>
+    <canvas id="pk-report-canvas" class="pk-report-canvas"></canvas>
+    <p class="muted">2. Что не так?</p>
+    <div class="pk-kinds">
+      <label><input type="radio" name="kind" value="taken" checked> Отмечено свободным, а там занято или машина не встанет</label>
+      <label><input type="radio" name="kind" value="missed"> Здесь свободно, а сайт место не нашёл</label>
+      <label><input type="radio" name="kind" value="other"> Другое</label>
+    </div>
+    <label class="pk-comment"><span class="muted">3. Комментарий, если хотите (необязательно)</span><textarea id="pk-report-text" maxlength="500" rows="3" placeholder="Например: тут проезд, здесь не паркуются"></textarea></label>
+    <div id="pk-report-err" class="pk-report-err"></div>
+    <div class="modal-actions"><button type="button" class="btn small flat js-report-close">Отмена</button><button type="button" class="btn small red" id="pk-report-send">Отправить</button></div>
+  </div>
+</div>
+
 <div id="pk-viewer" class="viewer" hidden>
   <div class="viewer-bar"><span id="pk-viewer-title"></span><button type="button" class="icon viewer-close" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></div>
   <div class="viewer-body"><img id="pk-viewer-img" alt=""></div>
