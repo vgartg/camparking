@@ -6,6 +6,7 @@
     <a class="tab{{if eq .Nav "parking"}} active{{end}}" href="/parking">Парковка</a>
     {{if .Admin}}<a class="tab{{if eq .Nav "admin"}} active{{end}}" href="/admin">Жители</a>{{end}}
     {{if .Resident}}<a class="tab{{if eq .Nav "account"}} active{{end}}" href="/account">Настройки</a>{{end}}
+    <a class="tab{{if eq .Nav "help"}} active{{end}}" href="/help">Помощь</a>
   </nav>
 </header>
 {{if and .Resident .Greeting (eq .Nav "home")}}<p class="hello">Здравствуйте, {{.Greeting}}!</p>{{end}}

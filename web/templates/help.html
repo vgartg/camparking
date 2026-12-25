@@ -1,0 +1,111 @@
+{{define "content"}}
+{{if .Nav}}{{template "nav" .}}{{end}}
+<article class="doc help">
+  <h1>Как пользоваться</h1>
+  <p>Camparking — сайт с камерами Дом.ру нашего дома. Здесь видно подъезд, лифты и двор, а вкладка «Парковка» подсказывает, где во дворе свободно. Сайт бесплатный, работает в любом браузере на телефоне и компьютере.</p>
+  <p class="muted">На скриншотах картинка с камер размыта специально, на сайте она чёткая.</p>
+
+  <nav class="help-toc">
+    <a href="#start">Вход</a><a href="#cameras">Камеры</a><a href="#parking">Парковка</a><a href="#mistake">Если парковка ошиблась</a><a href="#install">Приложение на телефоне</a><a href="#privacy">Безопасность</a>
+  </nav>
+
+  <h2 id="start">Вход</h2>
+  <p>Нажмите «Войти через Дом.ру» и введите телефон, к которому привязан Дом.ру, — придёт код в SMS. Можно войти и по номеру договора. При первом входе укажите имя, подъезд и квартиру.</p>
+  <p>Сайт выдаст логин и временный пароль. Его стоит поменять в «Настройках» — тогда можно входить просто по логину и паролю. Забыли пароль — снова войдите через Дом.ру, попадёте в тот же аккаунт.</p>
+  <figure class="help-shot narrow"><img src="{{asset "help/join.jpg"}}" alt="Вход через Дом.ру" loading="lazy"></figure>
+
+  <h2 id="cameras">Камеры</h2>
+  <p>На главной — ваши камеры. Главная показывает живое видео сразу, у остальных свежее фото, а видео включается кнопкой «Видео». Кнопкой «Открыть дверь» на камере подъезда открывается дверь. Видно только камеры и двери вашего договора.</p>
+  <figure class="help-shot"><img src="{{asset "help/cameras.jpg"}}" alt="Камеры" loading="lazy"></figure>
+  <p>Кнопка «Настроить» включает режим правки: карточки можно перетаскивать, переименовывать, скрывать и выбрать главную камеру. Настройки ваши — у соседей ничего не поменяется.</p>
+  <figure class="help-shot"><img src="{{asset "help/customize.jpg"}}" alt="Настройка камер" loading="lazy"></figure>
+
+  <h2 id="parking">Парковка</h2>
+  <p>Нейросеть смотрит на уличные камеры, находит машины и считает, сколько ещё машин влезет между ними. Смотрит она только туда, где паркуются: вдоль бордюров и рядов (жёлтые линии). Белые рамки — найденные машины, зелёные — свободные места.</p>
+  <figure class="help-shot"><img src="{{asset "help/parking.jpg"}}" alt="Парковка" loading="lazy"></figure>
+  <ul>
+    <li>Сначала показывается последняя проверка и сколько минут назад она была. Новую запускает кнопка «Обновить» — раз в 5 минут, результат общий для всех.</li>
+    <li>В первый раз браузер скачивает нейросеть (около 20 МБ), дальше берёт её из памяти. Проверка занимает секунд 15–20.</li>
+    <li>Нажмите на снимок, чтобы открыть его на весь экран, и ещё раз — чтобы увеличить.</li>
+    <li>Если сайт сомневается, место свободным не показывает: у края кадра, за деревом или человеком, впритык. Поэтому «мест нет» иногда значит «не видно». В дождь, снег и при бликах ошибки возможны.</li>
+  </ul>
+  <figure class="help-shot"><img src="{{asset "help/parking-detail.jpg"}}" alt="Свободные места на камере" loading="lazy"></figure>
+
+  <h2 id="mistake">Если парковка ошиблась</h2>
+  <p>Под каждой камерой есть «Здесь ошибка». Нажмите на снимке, где ошибка, выберите, что не так (место занято или свободное место не нашлось), и при желании напишите пару слов. Сообщение придёт владельцу сайта, и разметку поправят.</p>
+
+  <h2 id="install">Приложение на телефоне</h2>
+  <p>Сайт можно поставить на экран телефона: появится иконка, и он будет открываться как обычное приложение, без адресной строки. Ничего скачивать из магазина не нужно. После установки один раз войдите заново.</p>
+
+  <details class="fold help-os" open>
+    <summary><span><b>iPhone и iPad</b><small>Только через Safari</small></span><svg class="fold-arrow" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>
+    <div class="fold-body">
+      <ol class="steps">
+        <li>
+          <div class="phone ios">
+            <div class="ph-page"><div class="ph-logo"></div><span>Camparking</span></div>
+            <div class="ph-bar"><span class="ph-url">domofon-web.onrender.com</span></div>
+            <div class="ph-tools"><i>‹</i><i>›</i><i class="hl"><svg viewBox="0 0 24 24"><path d="M12 3l-4 4h3v8h2V7h3zM5 10v11h14V10h-3v2h1v7H7v-7h1v-2z"/></svg></i><i>▢</i><i>⧉</i></div>
+          </div>
+          <p>Откройте сайт в Safari и нажмите «Поделиться» — квадрат со стрелкой внизу. В новых iOS он спрятан под «•••» рядом с адресом.</p>
+        </li>
+        <li>
+          <div class="phone ios">
+            <div class="ph-sheet">
+              <div class="ph-row">Скопировать</div>
+              <div class="ph-row">Добавить в Избранное</div>
+              <div class="ph-row hl">На экран «Домой» <b>⊞</b></div>
+              <div class="ph-row">Найти на странице</div>
+            </div>
+          </div>
+          <p>Пролистайте меню вниз и выберите «На экран «Домой»».</p>
+        </li>
+        <li>
+          <div class="phone ios">
+            <div class="ph-head"><span>Отменить</span><b>Добавить</b></div>
+            <div class="ph-add"><div class="ph-logo"></div><div><b>Camparking</b><small>domofon-web.onrender.com</small></div></div>
+          </div>
+          <p>Нажмите «Добавить» справа вверху. Иконка Camparking появится на экране.</p>
+        </li>
+      </ol>
+    </div>
+  </details>
+
+  <details class="fold help-os">
+    <summary><span><b>Android</b><small>Chrome, Яндекс Браузер и другие</small></span><svg class="fold-arrow" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>
+    <div class="fold-body">
+      <ol class="steps">
+        <li>
+          <div class="phone android">
+            <div class="ph-bar top"><span class="ph-url">domofon-web.onrender.com</span><i class="hl">⋮</i></div>
+            <div class="ph-page"><div class="ph-logo"></div><span>Camparking</span></div>
+          </div>
+          <p>Откройте сайт и нажмите ⋮ в правом верхнем углу. На главной сайта может появиться и кнопка «Установить» — тогда просто нажмите её.</p>
+        </li>
+        <li>
+          <div class="phone android">
+            <div class="ph-menu">
+              <div class="ph-row">Новая вкладка</div>
+              <div class="ph-row">История</div>
+              <div class="ph-row hl">Добавить на главный экран</div>
+              <div class="ph-row">Настройки</div>
+            </div>
+          </div>
+          <p>Выберите «Добавить на главный экран» или «Установить приложение».</p>
+        </li>
+        <li>
+          <div class="phone android">
+            <div class="ph-dialog"><b>Установить приложение?</b><div class="ph-add"><div class="ph-logo"></div><div><b>Camparking</b></div></div><div class="ph-btns"><span>Отмена</span><b>Установить</b></div></div>
+          </div>
+          <p>Подтвердите. Иконка появится на экране и в списке приложений.</p>
+        </li>
+      </ol>
+    </div>
+  </details>
+  <p class="muted">На схемах меню упрощено: в разных версиях телефона пункты называются немного по-разному.</p>
+
+  <h2 id="privacy">Безопасность и данные</h2>
+  <p>Без входа сайт ничего не показывает. Вы видите камеры и открываете двери только своего договора. Пароль хранится в виде хеша, его не знает даже владелец сайта, видео не записывается. Подробно — в <a href="/privacy">политике конфиденциальности</a>. Аккаунт можно удалить в «Настройках».</p>
+  <p>Если что-то не работает или есть идея — напишите владельцу сайта в личные сообщения.</p>
+</article>
+{{end}}
