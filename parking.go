@@ -19,8 +19,8 @@ import (
 
 const (
 	parkingRedisKey  = "domofon:parking:last"
-	parkingCooldown  = 10 * time.Minute // residents: minimum age of the last check
-	parkingClaimTTL  = 3 * time.Minute  // a started check must report back within this
+	parkingCooldown  = 5 * time.Minute // residents: minimum age of the last check
+	parkingClaimTTL  = 3 * time.Minute // a started check must report back within this
 	parkingBodyLimit = 5 << 20
 	parkingMaxImg    = 700 << 10
 )
