@@ -353,13 +353,13 @@ func TestEndToEnd(t *testing.T) {
 	}
 	// mistake reports: only real JPEGs of parking cameras, the list only for the owner
 	jpg := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString([]byte{0xFF, 0xD8, 0xFF, 0xE0, 1, 2})
-	if code, _ := jsonReq(rc, "POST", "/api/parking/report", `{"cam":"c556","kind":"taken","x":0.5,"y":0.5,"has_point":true,"comment":"<script>x</script>","img":"data:image/jpeg;base64,PHN2Zz4="}`); code != 400 {
+	if code, _ := jsonReq(rc, "POST", "/api/parking/report", `{"cam":"c556","kind":"taken","points":[[0.5,0.5]],"comment":"<script>x</script>","img":"data:image/jpeg;base64,PHN2Zz4="}`); code != 400 {
 		t.Fatal("report with a non-JPEG accepted")
 	}
-	if code, _ := jsonReq(rc, "POST", "/api/parking/report", `{"cam":"d10-20","kind":"taken","x":0.5,"y":0.5,"img":"`+jpg+`"}`); code != 400 {
+	if code, _ := jsonReq(rc, "POST", "/api/parking/report", `{"cam":"d10-20","kind":"taken","points":[[0.5,0.5]],"img":"`+jpg+`"}`); code != 400 {
 		t.Fatal("report on a non-parking camera accepted")
 	}
-	if code, _ := jsonReq(rc, "POST", "/api/parking/report", `{"cam":"c556","kind":"taken","x":0.5,"y":0.5,"has_point":true,"comment":"тут проезд","img":"`+jpg+`"}`); code != 200 {
+	if code, _ := jsonReq(rc, "POST", "/api/parking/report", `{"cam":"c556","kind":"taken","points":[[0.5,0.5],[0.2,0.4]],"comment":"тут проезд","img":"`+jpg+`"}`); code != 200 {
 		t.Fatal("report rejected")
 	}
 	if r := mustGet(t, rc, srv.URL+"/api/admin/reports"); r.StatusCode != 404 {

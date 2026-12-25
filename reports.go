@@ -28,19 +28,18 @@ const (
 var reportKinds = map[string]bool{"taken": true, "missed": true, "other": true}
 
 type ParkingReport struct {
-	ID       string  `json:"id"`
-	At       int64   `json:"at"`
-	By       string  `json:"by"`
-	UserID   string  `json:"uid"`
-	Cam      string  `json:"cam"`
-	CamName  string  `json:"cam_name"`
-	Kind     string  `json:"kind"`
-	X        float64 `json:"x"`
-	Y        float64 `json:"y"`
-	HasPoint bool    `json:"has_point"`
-	Comment  string  `json:"comment,omitempty"`
-	ResultAt int64   `json:"result_at,omitempty"`
-	Img      string  `json:"img"`
+	ID       string       `json:"id"`
+	At       int64        `json:"at"`
+	By       string       `json:"by"`
+	UserID   string       `json:"uid"`
+	Cam      string       `json:"cam"`
+	CamName  string       `json:"cam_name"`
+	Kind     string       `json:"kind"`
+	Points   [][2]float64 `json:"points,omitempty"`
+	HasPoint bool         `json:"has_point"`
+	Comment  string       `json:"comment,omitempty"`
+	ResultAt int64        `json:"result_at,omitempty"`
+	Img      string       `json:"img"`
 }
 
 type ReportsStore struct {
@@ -120,21 +119,22 @@ func cleanText(s string, max int) string {
 func (a *App) apiParkingReport(w http.ResponseWriter, r *http.Request) {
 	pr := principalFrom(r)
 	var req struct {
-		Cam      string  `json:"cam"`
-		Kind     string  `json:"kind"`
-		X        float64 `json:"x"`
-		Y        float64 `json:"y"`
-		HasPoint bool    `json:"has_point"`
-		Comment  string  `json:"comment"`
-		ResultAt int64   `json:"result_at"`
-		Img      string  `json:"img"`
+		Cam      string       `json:"cam"`
+		Kind     string       `json:"kind"`
+		Points   [][2]float64 `json:"points"`
+		Comment  string       `json:"comment"`
+		ResultAt int64        `json:"result_at"`
+		Img      string       `json:"img"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, reportMaxImg+8<<10)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверный запрос"})
 		return
 	}
-	if !reportKinds[req.Kind] || req.X < 0 || req.X > 1 || req.Y < 0 || req.Y > 1 ||
-		req.Img == "" || len(req.Img) > reportMaxImg || !isJPEGDataURL(req.Img) {
+	badPt := len(req.Points) > 5
+	for _, p := range req.Points {
+		badPt = badPt || p[0] < 0 || p[0] > 1 || p[1] < 0 || p[1] > 1
+	}
+	if !reportKinds[req.Kind] || badPt || req.Img == "" || len(req.Img) > reportMaxImg || !isJPEGDataURL(req.Img) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверные данные"})
 		return
 	}
@@ -161,7 +161,7 @@ func (a *App) apiParkingReport(w http.ResponseWriter, r *http.Request) {
 	}
 	a.reports.add(r.Context(), ParkingReport{
 		ID: randomToken(9), At: time.Now().Unix(), By: pr.Display(), UserID: who,
-		Cam: req.Cam, CamName: name, Kind: req.Kind, X: req.X, Y: req.Y, HasPoint: req.HasPoint,
+		Cam: req.Cam, CamName: name, Kind: req.Kind, Points: req.Points, HasPoint: len(req.Points) > 0,
 		Comment: cleanText(req.Comment, reportMaxText), ResultAt: req.ResultAt, Img: req.Img,
 	})
 	slog.Info("parking report", "cam", req.Cam, "kind", req.Kind)

@@ -10,10 +10,12 @@
       <div class="pk-load-head"><span id="pk-load-text"></span><small id="pk-load-eta"></small></div>
       <div class="pk-bar"><i id="pk-load-bar"></i></div>
     </div>
-    <div class="pk-warn">Если часть парковочного места загорожена (машиной, деревом, человеком) или плохо видна, данные могут быть неточными: такие места сайт не отмечает свободными.</div>
-    <div class="pk-buttons">
-      <button class="btn red small js-refresh"><svg><use href="#i-refresh"/></svg><span>Обновить</span></button>
-      {{if .Admin}}<button class="btn small js-setup"><svg><use href="#i-sliders"/></svg><span>Разметка</span></button>{{end}}
+    <div class="pk-warn-row">
+      <div class="pk-warn">Если часть парковочного места загорожена (машиной, деревом, человеком) или плохо видна, данные могут быть неточными: такие места сайт не отмечает свободными. В дождь, снег, туман и при бликах на мокрой камере ошибки тоже возможны — если видите такую, нажмите «Здесь ошибка» под камерой.</div>
+      <div class="pk-buttons">
+        <button class="btn red small js-refresh"><svg><use href="#i-refresh"/></svg><span>Обновить</span></button>
+        {{if .Admin}}<button class="btn small js-setup"><svg><use href="#i-sliders"/></svg><span>Разметка</span></button>{{end}}
+      </div>
     </div>
     <div class="pk-legend"><i class="lg-free"></i>свободное место <i class="lg-car"></i>машина <i class="lg-lane"></i>полоса парковки</div>
   </div>
@@ -50,8 +52,9 @@
 <div id="pk-report" class="modal" hidden>
   <div class="modal-box" role="dialog" aria-labelledby="pk-report-h">
     <div class="modal-head"><h2 id="pk-report-h">Ошибка на камере «<span id="pk-report-title"></span>»</h2><button type="button" class="icon js-report-close" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></div>
-    <p class="muted">1. Нажмите на снимке, где ошибка: там появится красный прицел.</p>
+    <p class="muted">1. Нажмите на снимке на каждое место с ошибкой: появится красный прицел. Повторное нажатие на прицел его убирает.</p>
     <canvas id="pk-report-canvas" class="pk-report-canvas"></canvas>
+    <div id="pk-report-count" class="muted pk-report-count"></div>
     <p class="muted">2. Что не так?</p>
     <div class="pk-kinds">
       <label><input type="radio" name="kind" value="taken" checked> Отмечено свободным, а там занято или машина не встанет</label>

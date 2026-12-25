@@ -7,7 +7,7 @@
   var lanes = (prefs.pl || []).slice();
   // COCO classes of YOLOX: 0 person, 2 car, 5 bus, 7 truck
   var PERSON = 0, VEHICLES = { 2: 1, 5: 1, 7: 1 };
-  var MIN_SCORE = 0.35, LANE_SCORE = 0.25, NEAR_H = 0.03, SAMPLES = 300;
+  var MIN_SCORE = 0.35, LANE_SCORE = 0.25, WEAK_SCORE = 0.1, NEAR_H = 0.03, SAMPLES = 300;
   var ORT_DIR = '/static/vendor/ort-1.31.1/', MODEL_URL = '/static/models/yolox-tiny/yolox_tiny.onnx', NET = 416;
   var ADMIN = !!boot.admin;
 
@@ -206,13 +206,16 @@
 
   function detectFrame(session, img, camLanes, onTile) {
     var W = img.naturalWidth, H = img.naturalHeight;
-    var tiles = tilesFor(W, H, camLanes), raw = [], people = [], done = 0;
+    var tiles = tilesFor(W, H, camLanes), raw = [], people = [], weak = [], done = 0;
     return tiles.reduce(function (p, tile) {
       return p.then(function () {
         var t = tile.r;
-        return runTile(session, img, t, tile.score).then(function (preds) {
+        return runTile(session, img, t, WEAK_SCORE).then(function (preds) {
           preds.forEach(function (pr) {
             var bb = pr.bbox, b = [(t[0] + bb[0]) / W, (t[1] + bb[1]) / H, bb[2] / W, bb[3] / H];
+            // unsure "maybe a car" (rain, glare, darkness): never drawn, but no
+            // free place may be shown on top of it
+            if (pr.score < tile.score) { if (pr.cls === 'car') weak.push(b); return; }
             if (pr.cls === 'person') { people.push(b); return; }
             // a box touching an inner tile edge is a cut-off car: another tile sees it whole
             var eps = 3 * Math.max(t[2], t[3]) / NET;
@@ -223,7 +226,7 @@
           if (onTile) onTile(++done, tiles.length);
         });
       });
-    }, Promise.resolve()).then(function () { return { cars: mergeBoxes(raw, W / H), people: people }; });
+    }, Promise.resolve()).then(function () { return { cars: mergeBoxes(raw, W / H), people: people, weak: weak }; });
   }
 
   function mergeBoxes(raw, aspect) {
@@ -273,7 +276,7 @@
   // Every point of the lane is: taken (a car stands there), hidden (something
   // closer to the camera covers it, so we can't know) or free. A free stretch
   // counts only for as many whole cars as really fit into it.
-  function analyzeLane(l, cars, people, aspect) {
+  function analyzeLane(l, cars, people, aspect, weak) {
     var x0 = laneX0(l), x1 = laneX1(l);
     var attached = [], others = [];
     cars.forEach(function (c) {
@@ -361,6 +364,9 @@
         // and next to a hidden stretch a car may stick out of it: keep half a car off
         if (run > 0 && state[run - 1] === 2) a0 += laneLen(l, a0, scale) * 0.5;
         if (j <= SAMPLES && state[j] === 2) a1 -= laneLen(l, a1, scale) * 0.5;
+        // a lane running out of the frame: a car may stand there half outside it
+        if (run === 0 && x0 < 0.03) a0 += laneLen(l, a0, scale);
+        if (j > SAMPLES && x1 > 0.97) a1 -= laneLen(l, a1, scale);
         // pack whole cars one by one (they get smaller further away), then spread the slack
         var slots = [], x = a0;
         while (true) {
@@ -378,6 +384,17 @@
       }
       if (j <= SAMPLES && state[j] === 2) hidden.push(x0 + (x1 - x0) * j / SAMPLES);
     }
+    // drop places that touch the frame edge or sit on an unsure "maybe a car"
+    spots = spots.filter(function (b) {
+      if (b[0] < 0.01 || b[0] + b[2] > 0.99) return false;
+      return !(weak || []).some(function (w) {
+        if (w[2] > 0.5 || w[3] > 0.55) return false;
+        var ix = Math.max(0, Math.min(b[0] + b[2], w[0] + w[2]) - Math.max(b[0], w[0]));
+        var iy = Math.max(0, Math.min(b[1] + b[3], w[1] + w[3]) - Math.max(b[1], w[1]));
+        var wb = w[1] + w[3];
+        return ix * iy > b[2] * b[3] * 0.3 && wb > b[1] + b[3] * 0.4 && wb < b[1] + b[3] * 1.8;
+      });
+    });
     return { spots: spots, attached: attached, hidden: hidden, scale: scale };
   }
 
@@ -522,7 +539,7 @@
             return detectFrame(model, img, camLanes, step).then(function (det) {
               var aspect = img.naturalWidth / img.naturalHeight;
               lastCars[c.key] = det.cars;
-              var results = camLanes.map(function (l) { return analyzeLane(l, det.cars, det.people, aspect); });
+              var results = camLanes.map(function (l) { return analyzeLane(l, det.cars, det.people, aspect, det.weak); });
               var free = results.reduce(function (s, r) { return s + r.spots.length; }, 0);
               total += free;
               draw(el.querySelector('canvas'), img, det.cars, results, camLanes);
@@ -589,7 +606,7 @@
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !viewer.hidden) closeViewer(); });
 
   // ---------- "here is a mistake": a point on the picture + what is wrong ----------
-  var rep = $('pk-report'), repCanvas = $('pk-report-canvas'), repCard = null, repImg = null, repPt = null;
+  var rep = $('pk-report'), repCanvas = $('pk-report-canvas'), repCard = null, repImg = null, repPts = [], REP_MAX = 5;
   function frameSource(card) {
     var img = card.querySelector('.pk-frame img'), cv = card.querySelector('.pk-frame canvas');
     if (img && img.src && img.naturalWidth) return img;
@@ -599,17 +616,25 @@
   function drawReport() {
     var ctx = repCanvas.getContext('2d'), w = repCanvas.width, h = repCanvas.height;
     ctx.drawImage(repImg, 0, 0, w, h);
-    if (!repPt) return;
-    var x = repPt[0] * w, y = repPt[1] * h, r = Math.max(14, w / 30);
-    ctx.lineWidth = Math.max(3, w / 220); ctx.strokeStyle = '#ff4646';
-    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(x - r * 1.6, y); ctx.lineTo(x - r * 0.6, y); ctx.moveTo(x + r * 0.6, y); ctx.lineTo(x + r * 1.6, y);
-    ctx.moveTo(x, y - r * 1.6); ctx.lineTo(x, y - r * 0.6); ctx.moveTo(x, y + r * 0.6); ctx.lineTo(x, y + r * 1.6); ctx.stroke();
+    var r = Math.max(14, w / 30);
+    repPts.forEach(function (pt, i) {
+      var x = pt[0] * w, y = pt[1] * h;
+      ctx.lineWidth = Math.max(3, w / 220); ctx.strokeStyle = '#ff4646';
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x - r * 1.6, y); ctx.lineTo(x - r * 0.6, y); ctx.moveTo(x + r * 0.6, y); ctx.lineTo(x + r * 1.6, y);
+      ctx.moveTo(x, y - r * 1.6); ctx.lineTo(x, y - r * 0.6); ctx.moveTo(x, y + r * 0.6); ctx.lineTo(x, y + r * 1.6); ctx.stroke();
+      if (repPts.length > 1) {
+        ctx.fillStyle = '#ff4646'; ctx.beginPath(); ctx.arc(x + r, y - r, r * 0.55, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = 'bold ' + Math.round(r * 0.7) + 'px Roboto, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(i + 1), x + r, y - r); ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+      }
+    });
+    $('pk-report-count').textContent = repPts.length ? 'Отмечено мест: ' + repPts.length + (repPts.length >= REP_MAX ? ' (больше нельзя)' : '') : '';
   }
   function openReport(card) {
     var src = frameSource(card);
     if (!src) { toast('Дождитесь, пока камера проверится', true); return; }
-    repCard = card; repImg = src; repPt = null;
+    repCard = card; repImg = src; repPts = [];
     var W = src.naturalWidth || src.width, H = src.naturalHeight || src.height, s = Math.min(1, 960 / W);
     repCanvas.width = Math.round(W * s); repCanvas.height = Math.round(H * s);
     $('pk-report-title').textContent = card.querySelector('h2').textContent;
@@ -622,7 +647,13 @@
   function closeReport() { rep.hidden = true; repImg = null; document.body.classList.remove('no-scroll'); }
   repCanvas.addEventListener('click', function (e) {
     var r = repCanvas.getBoundingClientRect();
-    repPt = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+    var pt = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+    // tap on an existing mark removes it, elsewhere adds a new one
+    var rad = Math.max(14, repCanvas.width / 30) / repCanvas.width * 1.3, hit = -1;
+    repPts.forEach(function (q, i) { if (Math.hypot(q[0] - pt[0], (q[1] - pt[1]) * r.height / r.width) < rad) hit = i; });
+    if (hit >= 0) repPts.splice(hit, 1);
+    else if (repPts.length < REP_MAX) repPts.push(pt);
+    else { $('pk-report-err').textContent = 'Можно отметить не больше ' + REP_MAX + ' мест'; return; }
     $('pk-report-err').textContent = '';
     drawReport();
   });
@@ -631,13 +662,13 @@
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !rep.hidden) closeReport(); });
   $('pk-report-send').addEventListener('click', function () {
     var kind = rep.querySelector('input[name=kind]:checked').value, text = $('pk-report-text').value.trim();
-    if (kind !== 'other' && !repPt) { $('pk-report-err').textContent = 'Нажмите на снимке, где именно ошибка'; return; }
-    if (kind === 'other' && !repPt && !text) { $('pk-report-err').textContent = 'Отметьте место на снимке или напишите, что не так'; return; }
+    if (kind !== 'other' && !repPts.length) { $('pk-report-err').textContent = 'Нажмите на снимке, где именно ошибка'; return; }
+    if (kind === 'other' && !repPts.length && !text) { $('pk-report-err').textContent = 'Отметьте место на снимке или напишите, что не так'; return; }
     var q = 0.75, url = repCanvas.toDataURL('image/jpeg', q);
     while (url.length > 290000 && q > 0.3) { q -= 0.1; url = repCanvas.toDataURL('image/jpeg', q); }
     var btn = this; btn.disabled = true;
     fetch('/api/parking/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-      cam: repCard.dataset.key, kind: kind, x: repPt ? repPt[0] : 0, y: repPt ? repPt[1] : 0, has_point: !!repPt,
+      cam: repCard.dataset.key, kind: kind, points: repPts.map(function (q) { return [Math.round(q[0] * 1000) / 1000, Math.round(q[1] * 1000) / 1000]; }),
       comment: text, result_at: +repCard.dataset.at || 0, img: url
     }) }).then(function (r) {
       return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'ошибка'); });
