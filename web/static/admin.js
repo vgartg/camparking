@@ -48,8 +48,9 @@
     st.residents.forEach(function (u) {
       var tr = document.createElement('tr'); if (u.disabled) tr.className = 'off';
       cell(tr, u.name + (u.demo ? ' · тест' : '') + (u.disabled ? ' · заблокирован' : ''));
-      cell(tr, u.entrance); cell(tr, u.apt); cell(tr, u.login, 'mono');
-      cell(tr, when(u.last_seen, st.now)); cell(tr, mb(u.traffic || 0));
+      var lab = function (td, l) { td.setAttribute('data-l', l); };
+      lab(cell(tr, u.entrance), 'Подъезд'); lab(cell(tr, u.apt), 'Квартира'); lab(cell(tr, u.login, 'mono'), 'Логин');
+      lab(cell(tr, when(u.last_seen, st.now)), 'Был на сайте'); lab(cell(tr, mb(u.traffic || 0)), 'Трафик');
       var acts = cell(tr, '', 'adm-actions');
       function btn(label, action, cls) {
         var b = document.createElement('button'); b.className = 'btn small ' + (cls || 'flat'); b.textContent = label;

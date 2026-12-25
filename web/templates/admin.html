@@ -25,17 +25,17 @@
     </table>
   </div>
 
-  <div>
-    <h2>Камеры по подъездам</h2>
-    <p class="muted">Что новым жителям скрыть по умолчанию. Остальные камеры видны всем. Каждый потом может настроить вид под себя.</p>
-  </div>
-  <div class="adm-table-wrap">
-    <table class="adm-table adm-cams">
-      <thead><tr><th>Камера</th><th>Скрыть для 1 подъезда</th><th>Скрыть для 2 подъезда</th></tr></thead>
-      <tbody id="adm-cams"></tbody>
-    </table>
-  </div>
-  <div><button class="btn red small js-save-ent">Сохранить</button></div>
+  <details class="fold">
+    <summary><span><b>Камеры по подъездам</b><small>Что скрыть новым жителям каждого подъезда по умолчанию</small></span><svg class="fold-arrow" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>
+    <div class="fold-body">
+      <p class="muted">Остальные камеры видны всем. Каждый житель потом может настроить вид под себя.</p>
+      <table class="adm-table adm-cams">
+        <thead><tr><th>Камера</th><th>Скрыть<br>для 1 п.</th><th>Скрыть<br>для 2 п.</th></tr></thead>
+        <tbody id="adm-cams"></tbody>
+      </table>
+      <div><button class="btn red small js-save-ent">Сохранить</button></div>
+    </div>
+  </details>
 </section>
 
 <div id="toast" class="toast" hidden></div>
