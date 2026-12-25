@@ -43,14 +43,18 @@
 </main>
 <footer class="foot">
   <div class="foot-main">
-    <div class="foot-brand"><img class="logo" src="{{asset "favicon.svg"}}" alt="">Camparking <span class="foot-ver">v{{version}}</span></div>
-    <p class="foot-note">Неофициальный клиент для камер и домофонов Дом.ру с открытым исходным кодом. Не связан с АО «ЭР-Телеком Холдинг».</p>
+    <div class="foot-brand"><img class="logo" src="{{asset "favicon.svg"}}" alt="">Camparking <span class="foot-est">Est. 2026</span> <span class="foot-sep">|</span> <span class="foot-ver">v{{version}}</span></div>
+    <p class="foot-note"><span>Неофициальный клиент для камер и домофонов Дом.ру с открытым исходным кодом.</span><span>Не связан с АО «ЭР-Телеком Холдинг».</span></p>
   </div>
   <div class="foot-links">
-    <a href="/privacy">Политика конфиденциальности</a>
+    <div class="foot-docs">
+      <a href="/privacy">Политика конфиденциальности</a>
+      <a href="/consent">Согласие на обработку персональных данных</a>
+      <a href="https://github.com/vgartg/domofon-web/blob/main/LICENSE" target="_blank" rel="noopener">Лицензия MIT</a>
+    </div>
     <a class="contact-link" href="https://github.com/vgartg/domofon-web" target="_blank" rel="noopener"><svg><use href="#i-github"/></svg><span>GitHub</span></a>
   </div>
-  <div class="foot-copy">© {{year}} <a href="https://vgartg.ru/" target="_blank" rel="noopener">vgartg</a> · Лицензия MIT</div>
+  <div class="foot-copy">Разработано <a href="https://vgartg.ru/" target="_blank" rel="noopener">vgartg</a></div>
 </footer>
 </body>
 </html>{{end}}
