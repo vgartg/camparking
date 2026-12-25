@@ -24,7 +24,9 @@
         <label class="field plain"><span>Квартира</span>
           <input name="apt" value="{{.Apt}}" type="number" min="1" max="2000" step="1" inputmode="numeric" placeholder="57" data-msg="Номер квартиры — целое число больше нуля" required></label>
         <label class="check"><input type="checkbox" name="consent" value="yes" data-msg="Без согласия на обработку данных аккаунт создать нельзя" required>
-          <span>Даю <a href="/consent" target="_blank">согласие на обработку персональных данных</a> и ознакомлен(а) с <a href="/privacy" target="_blank">политикой обработки</a></span></label>
+          <span>Даю <a href="/consent" target="_blank">согласие на обработку персональных данных</a></span></label>
+        <label class="check"><input type="checkbox" name="terms" value="yes" data-msg="Без принятия соглашения аккаунт создать нельзя" required>
+          <span>Принимаю <a href="/terms" target="_blank">пользовательское соглашение</a> и ознакомлен(а) с <a href="/privacy" target="_blank">политикой обработки персональных данных</a></span></label>
         <button class="btn red wide">Создать аккаунт</button>
       </form>
     {{else}}

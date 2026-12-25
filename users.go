@@ -35,7 +35,7 @@ const (
 	usersRedisKey  = "domofon:users"
 	pbkdfIter      = 60000
 	maxResidents   = 500
-	consentVersion = "2026-12-25"
+	consentVersion = "2026-12-26"
 	minPasswordLen = 8
 )
 

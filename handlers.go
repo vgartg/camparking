@@ -116,7 +116,7 @@ func newApp(cfg Config) (*App, error) {
 		joins:         &joins{m: map[string]*joinState{}},
 		win:           &Window{},
 	}
-	for _, p := range []string{"login", "setup", "home", "parking", "admin", "join", "account", "privacy", "consent", "license", "help"} {
+	for _, p := range []string{"login", "setup", "home", "parking", "admin", "join", "account", "privacy", "consent", "terms", "license", "help"} {
 		t, err := template.New("").Funcs(template.FuncMap{"asset": assetURL, "version": appVersion, "year": func() int { return time.Now().In(moscow).Year() }}).ParseFS(templateFS, "web/templates/layout.html", "web/templates/nav.html", "web/templates/"+p+".html")
 		if err != nil {
 			return nil, err
@@ -160,6 +160,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /login", a.loginSubmit)
 	mux.HandleFunc("GET /privacy", a.staticPage("privacy"))
 	mux.HandleFunc("GET /consent", a.staticPage("consent"))
+	mux.HandleFunc("GET /terms", a.staticPage("terms"))
 	mux.HandleFunc("GET /license", a.staticPage("license"))
 	mux.HandleFunc("GET /help", a.staticPage("help"))
 	mux.HandleFunc("GET /join", a.joinPage)

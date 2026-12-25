@@ -254,19 +254,22 @@ func TestEndToEnd(t *testing.T) {
 	if _, b := rpost("/join/sms", url.Values{"code": {"1234"}}); !strings.Contains(b, "Регистрация") {
 		t.Fatalf("expected profile form:\n%s", b)
 	}
-	if code, _ := rpost("/join/profile", url.Values{"name": {"Ivan"}, "entrance": {"1"}, "apt": {"57"}, "consent": {"yes"}}); code != 400 {
+	if code, _ := rpost("/join/profile", url.Values{"name": {"Ivan"}, "entrance": {"1"}, "apt": {"57"}, "consent": {"yes"}, "terms": {"yes"}}); code != 400 {
 		t.Fatal("latin name accepted")
 	}
-	if code, _ := rpost("/join/profile", url.Values{"name": {"Иван"}, "entrance": {"3"}, "apt": {"57"}, "consent": {"yes"}}); code != 400 {
+	if code, _ := rpost("/join/profile", url.Values{"name": {"Иван"}, "entrance": {"3"}, "apt": {"57"}, "consent": {"yes"}, "terms": {"yes"}}); code != 400 {
 		t.Fatal("entrance 3 accepted")
 	}
-	if code, _ := rpost("/join/profile", url.Values{"name": {"Иван"}, "entrance": {"1"}, "apt": {"0"}, "consent": {"yes"}}); code != 400 {
+	if code, _ := rpost("/join/profile", url.Values{"name": {"Иван"}, "entrance": {"1"}, "apt": {"0"}, "consent": {"yes"}, "terms": {"yes"}}); code != 400 {
 		t.Fatal("apartment 0 accepted")
 	}
 	if code, _ := rpost("/join/profile", url.Values{"name": {"Иван"}, "entrance": {"1"}, "apt": {"57"}}); code != 400 {
 		t.Fatal("registered without consent")
 	}
-	code, done := rpost("/join/profile", url.Values{"name": {"Иван Петров"}, "entrance": {"1"}, "apt": {"57"}, "consent": {"yes"}})
+	if code, _ := rpost("/join/profile", url.Values{"name": {"Иван"}, "entrance": {"1"}, "apt": {"57"}, "consent": {"yes"}}); code != 400 {
+		t.Fatal("registered without accepting the terms")
+	}
+	code, done := rpost("/join/profile", url.Values{"name": {"Иван Петров"}, "entrance": {"1"}, "apt": {"57"}, "consent": {"yes"}, "terms": {"yes"}})
 	if code != 200 || !strings.Contains(done, "79001234567") {
 		t.Fatalf("registration failed: %d\n%s", code, done)
 	}
@@ -478,7 +481,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal("wrong test code accepted")
 	}
 	rpost("/join/sms", url.Values{"code": {demo["code"].(string)}})
-	if code, b := rpost("/join/profile", url.Values{"name": {"Тест"}, "entrance": {"2"}, "apt": {"1"}, "consent": {"yes"}}); code != 200 || !strings.Contains(b, "Временный пароль") {
+	if code, b := rpost("/join/profile", url.Values{"name": {"Тест"}, "entrance": {"2"}, "apt": {"1"}, "consent": {"yes"}, "terms": {"yes"}}); code != 200 || !strings.Contains(b, "Временный пароль") {
 		t.Fatalf("test registration: %d", code)
 	}
 	if b := body(mustGet(t, rc, srv.URL+"/")); !strings.Contains(b, `data-camera="555"`) {

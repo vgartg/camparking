@@ -403,6 +403,10 @@ func (a *App) joinProfile(w http.ResponseWriter, r *http.Request) {
 		a.joinFail(w, "profile", errors.New("Без согласия на обработку персональных данных зарегистрироваться нельзя"), form)
 		return
 	}
+	if r.FormValue("terms") != "yes" {
+		a.joinFail(w, "profile", errors.New("Чтобы зарегистрироваться, примите пользовательское соглашение"), form)
+		return
+	}
 	res, pw, err := a.users.Register(r.Context(), st.Place, st.Login, p, st.Demo)
 	if err != nil {
 		a.joinFail(w, "profile", err, form)
