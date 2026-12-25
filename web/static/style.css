@@ -218,7 +218,7 @@ svg.inline { width: 13px; height: 13px; fill: var(--muted); vertical-align: -2px
 a.brand { color: var(--text); text-decoration: none; }
 .brand .logo { width: 26px; height: 26px; display: block; filter: drop-shadow(0 0 6px rgba(255,70,70,.35)); }
 .foot { max-width: 1080px; margin: 40px auto 0; padding: 22px 20px 34px; border-top: 1px solid rgba(255,255,255,.06);
-  display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 17px; }
+  display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 14px; }
 .foot-links { display: flex; align-items: center; gap: 22px; }
 .foot-docs { display: grid; gap: 8px; justify-items: end; text-align: right; }
 .contact-link { display: inline-flex; align-items: center; gap: 9px; height: 38px; padding: 0 16px; border-radius: 999px;
@@ -228,13 +228,13 @@ a.brand { color: var(--text); text-decoration: none; }
 .contact-link:hover { border-color: rgba(255,70,70,.55); background: #321f20; }
 .contact-link:hover svg { transform: scale(1.15) rotate(-8deg); color: var(--red); }
 .foot-main { display: grid; gap: 6px; max-width: 540px; }
-.foot-brand { display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 700; font-size: 18px; }
+.foot-brand { display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 700; font-size: 15px; }
 .foot-brand .logo { width: 20px; height: 20px; }
-.foot-ver { color: var(--dim); font-weight: 500; font-size: 15.5px; }
+.foot-ver { color: var(--dim); font-weight: 500; font-size: 13px; }
 .foot-note { margin: 0; line-height: 1.5; }
 .foot-links a:not(.contact-link) { color: var(--muted); text-decoration: none; border-bottom: 1px solid rgba(255,255,255,.15); }
 .foot-links a:not(.contact-link):hover { color: var(--text); border-color: var(--red); }
-.foot-copy { flex-basis: 100%; color: var(--dim); font-size: 15.5px; }
+.foot-copy { flex-basis: 100%; color: var(--dim); font-size: 13px; }
 .foot-copy a { color: var(--muted); text-decoration: none; }
 .foot-copy a:hover { color: var(--red); }
 @media (max-width: 860px) { .foot { justify-content: center; text-align: center; } .foot-brand { justify-content: center; } .foot-links { justify-content: center; flex-direction: column; gap: 14px; } .foot-docs { justify-items: center; text-align: center; } }
