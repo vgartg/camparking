@@ -1,0 +1,16 @@
+{
+  "name": "Camparking",
+  "short_name": "Camparking",
+  "description": "Камеры, домофон и свободные места на парковке у дома",
+  "lang": "ru",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#1c1c1d",
+  "theme_color": "#1c1c1d",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/static/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

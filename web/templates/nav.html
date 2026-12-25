@@ -10,4 +10,5 @@
 </header>
 {{if and .Resident .Greeting (eq .Nav "home")}}<p class="hello">Здравствуйте, {{.Greeting}}!</p>{{end}}
 {{if and .Resident .TempPW (ne .Nav "account") (not .HideTempNotice)}}<div class="notice"><span>У вас временный пароль от сайта. <a href="/account#password">Задайте свой</a>, чтобы входить по логину без Дом.ру.</span><button type="button" class="icon notice-close" data-dismiss="dw_hide_tmp" title="Скрыть" aria-label="Скрыть"><svg><use href="#i-close"/></svg></button></div>{{end}}
+{{if eq .Nav "home"}}<div class="notice app-hint" id="app-hint" hidden><span><b>Camparking можно поставить на экран телефона</b> — будет открываться как обычное приложение. <span class="app-how" data-ios="В Safari нажмите «Поделиться» (квадрат со стрелкой), затем «На экран „Домой“» и «Добавить»." data-android="Нажмите ⋮ в углу браузера, затем «Добавить на главный экран» или «Установить приложение»."></span></span><button type="button" class="btn small js-install" hidden>Установить</button><button type="button" class="icon notice-close" data-dismiss="dw_hide_app" title="Скрыть" aria-label="Скрыть"><svg><use href="#i-close"/></svg></button></div>{{end}}
 {{end}}

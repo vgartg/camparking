@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"log/slog"
+	"mime"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,7 +18,12 @@ var versionFile string
 
 func appVersion() string { return strings.TrimSpace(versionFile) }
 
+func init() { _ = mime.AddExtensionType(".webmanifest", "application/manifest+json") }
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "decrypt-backup" {
+		os.Exit(runDecrypt(os.Args[2:]))
+	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, nil)))
 	cfg, err := loadConfig()
 	if err != nil {

@@ -124,3 +124,26 @@
     });
   });
 })();
+
+// "Install as an app" hint: phones only, not when already opened from the home screen
+(function () {
+  var hint = document.getElementById('app-hint');
+  if (!hint) return;
+  var standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  var phone = ios || /Android|Mobile/.test(navigator.userAgent);
+  if (standalone || !phone || /(?:^|;\s*)dw_hide_app=1/.test(document.cookie)) return;
+  var how = hint.querySelector('.app-how');
+  how.textContent = ios ? how.getAttribute('data-ios') : how.getAttribute('data-android');
+  hint.hidden = false;
+  var btn = hint.querySelector('.js-install'), prompt = null;
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault(); prompt = e; btn.hidden = false;
+  });
+  btn.addEventListener('click', function () {
+    if (!prompt) return;
+    prompt.prompt();
+    prompt.userChoice.then(function () { prompt = null; btn.hidden = true; });
+  });
+  window.addEventListener('appinstalled', function () { hint.hidden = true; });
+})();
