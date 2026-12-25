@@ -1,8 +1,16 @@
+# The certificate comes from certbot with a DNS challenge (see README): from
+# Russian hosting the CA's HTTP/TLS checks often don't get an answer back.
+{
+	auto_https disable_certs
+}
+
 camparking.ru {
+	tls /etc/caddy/certs/fullchain.pem /etc/caddy/certs/privkey.pem
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:8080
 }
 
 www.camparking.ru {
+	tls /etc/caddy/certs/fullchain.pem /etc/caddy/certs/privkey.pem
 	redir https://camparking.ru{uri} permanent
 }

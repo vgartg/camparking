@@ -28,10 +28,12 @@ type canonical struct {
 	host     string
 	instance string
 	ready    atomic.Bool
+	force    bool // redirect without checking (old Render deployment after the move)
 }
 
 func newCanonical() *canonical {
-	return &canonical{host: canonicalHost(), instance: randomToken(12)}
+	// On Render (it sets RENDER=true) the site has moved to its own server.
+	return &canonical{host: canonicalHost(), instance: randomToken(12), force: os.Getenv("RENDER") != "" && canonicalHost() != ""}
 }
 
 // watch checks now and then that https://host/healthz is answered by us.
@@ -66,7 +68,7 @@ func (c *canonical) watch(ctx context.Context) {
 func (c *canonical) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := strings.ToLower(r.Host)
-		if c.ready.Load() && host != c.host && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		if (c.ready.Load() || c.force) && host != c.host && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
 			r.URL.Path != "/healthz" && r.URL.Path != "/api/backup" && !strings.HasPrefix(host, "localhost") && !strings.HasPrefix(host, "127.") {
 			http.Redirect(w, r, "https://"+c.host+r.URL.RequestURI(), http.StatusFound)
 			return

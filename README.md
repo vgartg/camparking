@@ -67,6 +67,8 @@
 1. `setup.sh` (запускать от root из папки `deploy/`) ставит Redis, Caddy (он сам получает сертификат), файрвол, fail2ban, автообновления, включает вход по SSH только по ключу и таймер обновления.
 2. В `/etc/camparking.env` прописать переменные из таблицы ниже, плюс `REDIS_URL=redis://127.0.0.1:6379/0` и `TRUSTED_HOPS=1`. В `deploy/Caddyfile` поменять домен, в `deploy/update.sh` — репозиторий.
 
+Сертификат: проверки Let's Encrypt по HTTP и TLS до российских дата-центров часто не доходят, поэтому он выпускается через DNS: `certbot certonly --manual --preferred-challenges dns --manual-auth-hook /etc/camparking-acme/auth-hook.sh --cert-name camparking -d ДОМЕН -d www.ДОМЕН`, TXT-записи добавляются у регистратора, а `certbot-deploy-hook.sh` кладёт сертификат для Caddy.
+
 Каждый тег `vX.Y.Z` собирается в GitHub Actions, публикуется в релизе и в ветке `dist`. Сервер раз в 2 минуты смотрит в `dist` (через raw.githubusercontent.com: скачивание релизов GitHub из российских дата-центров не работает), проверяет контрольную сумму и ставит новую версию. Если она не отвечает на `/healthz`, возвращается предыдущая.
 
 Можно и на Render: в репозитории остался `render.yaml` (New → Blueprint), но бесплатный сервис засыпает через 15 минут простоя, а из России без VPN открывается плохо.
