@@ -1,0 +1,7 @@
+[Unit]
+Description=Install the latest Camparking build
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/camparking/update.sh

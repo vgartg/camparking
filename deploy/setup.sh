@@ -14,19 +14,13 @@ systemctl enable --now redis-server && systemctl restart redis-server
 # App user and files.
 id camparking >/dev/null 2>&1 || useradd --system --home /opt/camparking --shell /usr/sbin/nologin camparking
 install -d -m 755 /opt/camparking
-install -m 755 install.sh /opt/camparking/install.sh
-install -m 644 camparking.service /etc/systemd/system/
+install -m 755 update.sh /opt/camparking/update.sh
+install -m 644 camparking.service camparking-update.service camparking-update.timer /etc/systemd/system/
 install -m 644 Caddyfile /etc/caddy/Caddyfile
 [ -f /etc/camparking.env ] || install -m 600 /dev/null /etc/camparking.env
 systemctl daemon-reload
 systemctl enable camparking caddy
-
-# Deploy user: its key can only run install.sh (see authorized_keys).
-id deploy >/dev/null 2>&1 || useradd --create-home --shell /bin/bash deploy
-install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
-echo 'deploy ALL=(root) NOPASSWD: /opt/camparking/install.sh' > /etc/sudoers.d/camparking-deploy
-chmod 440 /etc/sudoers.d/camparking-deploy
-visudo -cf /etc/sudoers.d/camparking-deploy
+systemctl enable --now camparking-update.timer
 
 # SSH: keys only.
 sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication no/; s/^#\?KbdInteractiveAuthentication .*/KbdInteractiveAuthentication no/; s/^#\?PermitRootLogin .*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config

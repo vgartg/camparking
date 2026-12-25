@@ -27,14 +27,15 @@ jobs:
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "${TAG#v}" --notes "$(git log -1 --format=%s)" --latest
           gh release upload "$TAG" camparking-linux-amd64 camparking-linux-amd64.sha256 --clobber
-      - name: Deploy
+      - name: Publish to the dist branch (the server installs it from there)
         env:
-          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-        if: env.DEPLOY_KEY != ''
+          TAG: ${{ github.ref_name }}
         run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$DEPLOY_HOST" < camparking-linux-amd64
+          mkdir dist && cd dist
+          gzip -9c ../camparking-linux-amd64 > app.gz
+          cp ../camparking-linux-amd64.sha256 app.sha256
+          echo "$TAG" > TAG
+          git init -q -b dist
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Build $TAG"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" dist
