@@ -1,4 +1,4 @@
-module github.com/vgartg/domofon-web
+module github.com/vgartg/camparking
 
 go 1.24
 

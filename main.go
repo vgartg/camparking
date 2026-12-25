@@ -35,6 +35,9 @@ func main() {
 		slog.Error("init", "err", err)
 		os.Exit(1)
 	}
+	if !cfg.InsecureDev {
+		go app.canon.watch(context.Background())
+	}
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           app.routes(),

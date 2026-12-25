@@ -55,6 +55,7 @@ type App struct {
 	reports *ReportsStore
 
 	backupHashKey []byte
+	canon         *canonical
 	lastBackup    atomic.Int64
 
 	devMu    sync.Mutex
@@ -108,6 +109,7 @@ func newApp(cfg Config) (*App, error) {
 		parking:       &ParkingShared{store: store},
 		reports:       &ReportsStore{store: store},
 		backupHashKey: cfg.deriveKey("backup-hash"),
+		canon:         newCanonical(),
 		seen:          map[string]time.Time{},
 		seenSave:      map[string]time.Time{},
 		accounts:      map[string]*account{},
@@ -150,7 +152,10 @@ func (a *App) routes() http.Handler {
 		w.Write(data)
 	})
 	mux.HandleFunc("GET /api/backup", a.apiBackup)
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Instance", a.canon.instance)
+		w.Write([]byte("ok"))
+	})
 	mux.HandleFunc("GET /login", a.loginPage)
 	mux.HandleFunc("POST /login", a.loginSubmit)
 	mux.HandleFunc("GET /privacy", a.staticPage("privacy"))
@@ -202,7 +207,7 @@ func (a *App) routes() http.Handler {
 	mux.Handle("GET /api/admin/reports", a.admin(a.apiAdminReports))
 	mux.Handle("POST /api/admin/restore-file", a.admin(a.apiAdminRestoreFile))
 	mux.Handle("POST /api/admin/reports/{id}/delete", a.admin(a.apiAdminReportDelete))
-	return securityHeaders(a.meter(mux))
+	return a.canon.middleware(securityHeaders(a.meter(mux)))
 }
 
 func securityHeaders(next http.Handler) http.Handler {
