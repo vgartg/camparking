@@ -44,6 +44,9 @@ func main() {
 	if !cfg.InsecureDev {
 		go app.canon.watch(context.Background())
 	}
+	if dir := os.Getenv("LOCAL_BACKUP_DIR"); dir != "" {
+		go app.localBackups(context.Background(), dir)
+	}
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           app.routes(),

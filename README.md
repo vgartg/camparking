@@ -65,7 +65,7 @@
 Нужен сервер с Ubuntu 24.04 и домен, направленный на него. В `deploy/` лежит всё для установки:
 
 1. `setup.sh` (запускать от root из папки `deploy/`) ставит Redis, Caddy (он сам получает сертификат), файрвол, fail2ban, автообновления, включает вход по SSH только по ключу и таймер обновления.
-2. В `/etc/camparking.env` прописать переменные из таблицы ниже, плюс `REDIS_URL=redis://127.0.0.1:6379/0` и `TRUSTED_HOPS=1`. В `deploy/Caddyfile` поменять домен, в `deploy/update.sh` — репозиторий.
+2. В `/etc/camparking.env` прописать переменные из таблицы ниже, плюс `REDIS_URL=redis://127.0.0.1:6379/0`, `TRUSTED_HOPS=1` и `LOCAL_BACKUP_DIR=/var/lib/camparking/backups` (зашифрованные копии раз в 6 часов прямо на сервере, хранятся 90 дней). В `deploy/Caddyfile` поменять домен, в `deploy/update.sh` — репозиторий.
 
 Сертификат: проверки Let's Encrypt по HTTP и TLS до российских дата-центров часто не доходят, поэтому он выпускается через DNS: `certbot certonly --manual --preferred-challenges dns --manual-auth-hook /etc/camparking-acme/auth-hook.sh --cert-name camparking -d ДОМЕН -d www.ДОМЕН`, TXT-записи добавляются у регистратора, а `certbot-deploy-hook.sh` кладёт сертификат для Caddy.
 
