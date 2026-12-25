@@ -152,6 +152,7 @@ func (a *App) routes() http.Handler {
 		w.Write(data)
 	})
 	mux.HandleFunc("GET /api/backup", a.apiBackup)
+	mux.HandleFunc("GET /api/migrate-export", a.apiMigrateExport)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Instance", a.canon.instance)
 		w.Write([]byte("ok"))
@@ -207,6 +208,7 @@ func (a *App) routes() http.Handler {
 	mux.Handle("POST /api/admin/restore", a.admin(a.apiAdminRestore))
 	mux.Handle("GET /api/admin/reports", a.admin(a.apiAdminReports))
 	mux.Handle("POST /api/admin/restore-file", a.admin(a.apiAdminRestoreFile))
+	mux.Handle("POST /api/admin/migrate-ticket", a.admin(a.apiAdminMigrateTicket))
 	mux.Handle("POST /api/admin/reports/{id}/delete", a.admin(a.apiAdminReportDelete))
 	return a.canon.middleware(securityHeaders(a.meter(mux)))
 }

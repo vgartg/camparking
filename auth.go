@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -147,7 +148,13 @@ func (l *Limiter) fail(ip, login string, now time.Time) {
 // trustedHops is how many proxies append to X-Forwarded-For in front of the app.
 // On Render: Cloudflare adds the visitor's address, then Render adds Cloudflare's
 // and its own internal one. Entries before that can be made up by the visitor.
-const trustedHops = 3
+// Behind a single reverse proxy (Caddy on a VPS) set TRUSTED_HOPS=1.
+var trustedHops = func() int {
+	if n, err := strconv.Atoi(os.Getenv("TRUSTED_HOPS")); err == nil && n >= 1 && n <= 5 {
+		return n
+	}
+	return 3
+}()
 
 func clientIP(r *http.Request) string {
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {

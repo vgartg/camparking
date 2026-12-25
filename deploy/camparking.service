@@ -1,0 +1,29 @@
+[Unit]
+Description=Camparking web app
+After=network-online.target redis-server.service
+Wants=network-online.target redis-server.service
+
+[Service]
+User=camparking
+Group=camparking
+EnvironmentFile=/etc/camparking.env
+ExecStart=/opt/camparking/app
+Restart=always
+RestartSec=3
+MemoryMax=600M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

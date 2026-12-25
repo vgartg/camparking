@@ -21,6 +21,12 @@ func appVersion() string { return strings.TrimSpace(versionFile) }
 func init() { _ = mime.AddExtensionType(".webmanifest", "application/manifest+json") }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "migrate-key" {
+		os.Exit(runMigrateKey(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "migrate-import" {
+		os.Exit(runMigrateImport(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "decrypt-backup" {
 		os.Exit(runDecrypt(os.Args[2:]))
 	}
