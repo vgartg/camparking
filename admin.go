@@ -64,7 +64,6 @@ func (a *App) apiAdminState(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-
 func (a *App) apiAdminAction(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id, action := r.PathValue("id"), r.PathValue("action")

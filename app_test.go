@@ -326,6 +326,15 @@ func TestEndToEnd(t *testing.T) {
 	if r := mustGet(t, rc, srv.URL+"/api/parking/frame/d10-20"); r.StatusCode != 403 {
 		t.Fatalf("resident got a frame of a non-parking camera: %d", r.StatusCode)
 	}
+	if b := body(mustGet(t, rc, srv.URL+"/parking")); strings.Contains(b, "js-setup") || strings.Contains(b, "pk-settings") {
+		t.Fatal("resident sees the parking markup editor")
+	}
+	if r := mustGet(t, c, srv.URL+"/parking"); r.Header.Get("Cross-Origin-Embedder-Policy") != "require-corp" || !strings.Contains(body(r), "js-setup") {
+		t.Fatal("owner parking page: no editor or no isolation")
+	}
+	if r := mustGet(t, c, srv.URL+"/static/models/yolox-tiny/yolox_tiny.onnx"); r.StatusCode != 200 || r.Header.Get("X-Size") != "20219662" || len(body(r)) != 20219662 {
+		t.Fatalf("model not served: %d %s", r.StatusCode, r.Header.Get("X-Size"))
+	}
 	if r := mustGet(t, rc, srv.URL+"/api/parking/frame/c556"); r.StatusCode != 200 {
 		t.Fatalf("parking frame: %d", r.StatusCode)
 	}
