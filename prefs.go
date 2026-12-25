@@ -42,6 +42,9 @@ type ParkingLane struct {
 	Pts  [][2]float64 `json:"p"`
 	L0   float64      `json:"l0"`
 	L1   float64      `json:"l1"`
+	// stretches of the lane always hidden from the camera (a pillar, a pole):
+	// pairs of x from 0 to 1; nothing there is ever counted as free
+	Occl [][2]float64 `json:"o,omitempty"`
 }
 
 const (
@@ -86,6 +89,14 @@ func (p *Prefs) validate() error {
 		}
 		if l.L0 <= 0.005 || l.L0 > 0.6 || l.L1 <= 0.005 || l.L1 > 0.6 {
 			return fmt.Errorf("полоса %d: неверная длина машины", i+1)
+		}
+		if len(l.Occl) > 8 {
+			return fmt.Errorf("полоса %d: слишком много помех", i+1)
+		}
+		for _, o := range l.Occl {
+			if o[0] < 0 || o[1] > 1 || o[0] >= o[1] {
+				return fmt.Errorf("полоса %d: неверная помеха", i+1)
+			}
 		}
 	}
 	for _, k := range p.ParkingCams {

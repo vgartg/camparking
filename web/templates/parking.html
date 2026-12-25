@@ -33,6 +33,7 @@
   <div class="pk-editor-row">
     <button class="btn small js-new-lane"><svg><use href="#i-plus"/></svg><span>Новая полоса</span></button>
     <label class="select"><select id="pk-kind"><option value="p">машины стоят вдоль</option><option value="f">машины стоят передом</option></select></label>
+    <button class="btn small js-new-occl"><svg><use href="#i-plus"/></svg><span>Столб / помеха</span></button>
     <button class="btn small js-finish-lane" hidden>Готово</button>
     <button class="btn small flat js-undo-pt" hidden>Убрать точку</button>
   </div>
@@ -45,6 +46,12 @@
 {{end}}
 
 <section id="pk-grid" class="pk-grid"></section>
+
+<div id="pk-viewer" class="viewer" hidden>
+  <div class="viewer-bar"><span id="pk-viewer-title"></span><button type="button" class="icon viewer-close" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></div>
+  <div class="viewer-body"><img id="pk-viewer-img" alt=""></div>
+  <div class="viewer-hint">Нажмите на снимок, чтобы увеличить ещё. Esc или клик мимо — закрыть.</div>
+</div>
 
 <div id="toast" class="toast" hidden></div>
 <script type="application/json" id="boot">{{.Boot}}</script>

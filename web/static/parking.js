@@ -234,7 +234,10 @@
       var inner = raw.filter(function (o) {
         if (o === r || o.cut) return false;
         var ra = area(o.b) / area(r.b);
-        return ra > 0.004 && ra < 0.6 && overlapMin(o.b, r.b) > 0.85;
+        // cars further back show through a big near car's box: only cars
+        // standing at the same depth (bottoms close) make a false union
+        var sameDepth = Math.abs((o.b[1] + o.b[3]) - (r.b[1] + r.b[3])) < r.b[3] * 0.25;
+        return ra > 0.004 && ra < 0.6 && sameDepth && overlapMin(o.b, r.b) > 0.85;
       });
       for (var i = 0; i < inner.length; i++) for (var j = i + 1; j < inner.length; j++) {
         var a = inner[i].b, b = inner[j].b;
@@ -310,6 +313,24 @@
     }
     // a person is narrow: only the middle of the box can hide a car behind
     var occluders = others.concat(people.map(function (b) { return [b[0] + b[2] * 0.25, b[1], b[2] * 0.5, b[3]]; }));
+    // A car seen only up to a pillar most likely goes on behind it: count the
+    // rest of a whole car on the other side as taken too.
+    var through = [];
+    (l.o || []).forEach(function (oc) {
+      var s0 = oc[0], s1 = oc[1];
+      cars.forEach(function (c) {
+        var edgeR = c[0] + c[2], edgeL = c[0], yb = c[1] + c[3];
+        var near = function (x) { var xc = Math.min(x1, Math.max(x0, x)); return Math.abs(yb - laneY(l, xc)) < Math.max(carH(l, laneLen(l, xc), aspect) * 0.6, 0.03); };
+        if (Math.abs(edgeR - s0) < 0.035 && near(s0)) {
+          var rest = laneLen(l, Math.min(x1, Math.max(x0, s1))) - c[2] - (s1 - s0);
+          if (rest > 0) through.push([s1, s1 + rest]);
+        }
+        if (Math.abs(edgeL - s1) < 0.035 && near(s1)) {
+          var restL = laneLen(l, Math.min(x1, Math.max(x0, s0))) - c[2] - (s1 - s0);
+          if (restL > 0) through.push([s0 - restL, s0]);
+        }
+      });
+    });
     var state = new Array(SAMPLES + 1);
     for (var i = 0; i <= SAMPLES; i++) {
       var x = x0 + (x1 - x0) * i / SAMPLES, y = laneY(l, x), h = carH(l, laneLen(l, x, scale), aspect), st = 0;
@@ -317,6 +338,8 @@
         var c = attached[a];
         if (x >= c[0] && x <= c[0] + c[2]) st = 1;
       }
+      for (var t = 0; t < through.length && !st; t++) if (x >= through[t][0] && x <= through[t][1]) st = 1;
+      for (var m = 0; l.o && m < l.o.length && !st; m++) if (x >= l.o[m][0] && x <= l.o[m][1]) st = 2;
       for (var o = 0; o < occluders.length && !st; o++) {
         var b = occluders[o];
         // closer to the camera (lower bottom edge) and covering the car body here
@@ -333,7 +356,10 @@
       if (free && run < 0) run = j;
       if (!free && run >= 0) {
         var a0 = x0 + (x1 - x0) * run / SAMPLES, a1 = x0 + (x1 - x0) * (j - 1) / SAMPLES;
-        // only what is seen counts: a place cut by the frame edge is not free
+        // only what is seen counts: a place cut by the frame edge is not free,
+        // and next to a hidden stretch a car may stick out of it: keep half a car off
+        if (run > 0 && state[run - 1] === 2) a0 += laneLen(l, a0, scale) * 0.5;
+        if (j <= SAMPLES && state[j] === 2) a1 -= laneLen(l, a1, scale) * 0.5;
         // pack whole cars one by one (they get smaller further away), then spread the slack
         var slots = [], x = a0;
         while (true) {
@@ -431,6 +457,10 @@
 
   // start: page entry or the button. The owner always checks; a resident checks
   // only if the shared result is old enough, otherwise sees the last one.
+  // Page entry: just the last shared result. A new check runs only by the button.
+  function showLast() {
+    loadState().then(showShared).catch(function (e) { statusEl.textContent = 'Не удалось получить данные: ' + e.message; });
+  }
   function start() {
     if (running) return;
     loadState().then(function (st) {
@@ -445,12 +475,12 @@
   }
 
   function frameJPEG(canvas) {
-    var w = Math.min(960, canvas.width), h = Math.round(canvas.height * w / canvas.width);
+    var w = Math.min(1280, canvas.width), h = Math.round(canvas.height * w / canvas.width);
     var c = document.createElement('canvas'); c.width = w; c.height = h;
     c.getContext('2d').drawImage(canvas, 0, 0, w, h);
-    var q = 0.72, url = c.toDataURL('image/jpeg', q);
-    while (url.length > 390000 && q > 0.3) { q -= 0.12; url = c.toDataURL('image/jpeg', q); }
-    return url.length > 390000 ? '' : url;
+    var q = 0.78, url = c.toDataURL('image/jpeg', q);
+    while (url.length > 690000 && q > 0.3) { q -= 0.1; url = c.toDataURL('image/jpeg', q); }
+    return url.length > 690000 ? '' : url;
   }
 
   function analyze(token) {
@@ -533,12 +563,32 @@
 
   refreshBtn.addEventListener('click', start);
 
+  // ---------- full screen view of a picture ----------
+  var viewer = $('pk-viewer'), viewerImg = $('pk-viewer-img');
+  function openViewer(src, title) {
+    viewerImg.src = src; viewerImg.alt = title || '';
+    $('pk-viewer-title').textContent = title || '';
+    viewer.hidden = false; document.body.classList.add('no-scroll');
+  }
+  function closeViewer() { viewer.hidden = true; viewerImg.src = ''; viewerImg.classList.remove('zoomed'); document.body.classList.remove('no-scroll'); }
+  grid.addEventListener('click', function (e) {
+    var frame = e.target.closest('.pk-frame');
+    if (!frame) return;
+    var card = frame.closest('.pk-card'), title = card.querySelector('h2').textContent;
+    var img = frame.querySelector('img'), cv = frame.querySelector('canvas');
+    if (img && img.src) openViewer(img.src, title);
+    else if (cv && cv.width > 1) openViewer(cv.toDataURL('image/jpeg', 0.9), title);
+  });
+  viewerImg.addEventListener('click', function (e) { e.stopPropagation(); viewerImg.classList.toggle('zoomed'); });
+  viewer.addEventListener('click', closeViewer);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !viewer.hidden) closeViewer(); });
+
   // ---------- lane editor (the owner only) ----------
   if (ADMIN && $('pk-settings')) setupEditor();
   function setupEditor() {
   var settings = $('pk-settings'), camSel = $('pk-cam'), camOn = $('pk-cam-on'), kindSel = $('pk-kind');
   var drawCanvas = $('pk-draw'), hint = $('pk-hint'), laneList = $('pk-lanes');
-  var draftLanes = [], draftSel = [], frameImg = null, drawing = null;
+  var draftLanes = [], draftSel = [], frameImg = null, drawing = null, drawMode = 'lane';
 
   cams.forEach(function (c) {
     var o = document.createElement('option');
@@ -554,11 +604,20 @@
       strokeLane(ctx, l, cw, ch, lw, '#ffd84a');
       ctx.fillStyle = '#ffd84a'; ctx.font = 'bold ' + Math.round(14 * cw / 800) + 'px Roboto, sans-serif';
       ctx.fillText(String(i + 1), l.p[0][0] * cw + 4, l.p[0][1] * ch - 6);
+      // pillars and other fixed obstacles: thick red along the lane
+      (l.o || []).forEach(function (oc) {
+        ctx.strokeStyle = '#ff4a4a'; ctx.lineWidth = lw * 4; ctx.beginPath();
+        for (var k = 0; k <= 12; k++) {
+          var xx = Math.min(laneX1(l), Math.max(laneX0(l), oc[0] + (oc[1] - oc[0]) * k / 12)), yy = laneY(l, xx);
+          if (k) ctx.lineTo(xx * cw, yy * ch); else ctx.moveTo(xx * cw, yy * ch);
+        }
+        ctx.stroke();
+      });
     });
     if (drawing && drawing.length) {
-      var tmp = { p: drawing.slice().sort(function (a, b) { return a[0] - b[0]; }) };
-      strokeLane(ctx, tmp, cw, ch, lw, '#3ccf6e');
-      ctx.fillStyle = '#3ccf6e';
+      var tmp = { p: drawing.slice().sort(function (a, b) { return a[0] - b[0]; }) }, col = drawMode === 'occl' ? '#ff4a4a' : '#3ccf6e';
+      strokeLane(ctx, tmp, cw, ch, lw, col);
+      ctx.fillStyle = col;
       drawing.forEach(function (pt) { ctx.beginPath(); ctx.arc(pt[0] * cw, pt[1] * ch, lw * 3, 0, Math.PI * 2); ctx.fill(); });
     }
   }
@@ -568,10 +627,20 @@
     mine.forEach(function (l, i) {
       var li = document.createElement('li');
       li.innerHTML = '<span></span><button class="icon" title="Удалить"><svg><use href="#i-trash"/></svg></button>';
-      li.querySelector('span').textContent = 'Полоса ' + (i + 1) + ' — машины стоят ' + (l.k === 'p' ? 'вдоль' : 'передом');
+      var no = (l.o || []).length;
+      li.querySelector('span').textContent = 'Полоса ' + (i + 1) + ' — машины стоят ' + (l.k === 'p' ? 'вдоль' : 'передом') + (no ? ', помех: ' + no : '');
       li.querySelector('button').addEventListener('click', function () {
         draftLanes.splice(draftLanes.indexOf(l), 1); renderLaneList(); redraw();
       });
+      if (no) {
+        var clr = document.createElement('button');
+        clr.className = 'btn small flat'; clr.textContent = 'Убрать помехи';
+        clr.addEventListener('click', function () {
+          var cp = Object.assign({}, l); delete cp.o;
+          draftLanes[draftLanes.indexOf(l)] = cp; renderLaneList(); redraw();
+        });
+        li.insertBefore(clr, li.lastChild);
+      }
       laneList.appendChild(li);
     });
     if (!mine.length) laneList.innerHTML = '<li class="muted">На этой камере полос нет</li>';
@@ -593,6 +662,7 @@
   }
   function setDrawing(on) {
     document.querySelector('.js-new-lane').hidden = on;
+    document.querySelector('.js-new-occl').hidden = on;
     document.querySelector('.js-finish-lane').hidden = !on;
     document.querySelector('.js-undo-pt').hidden = !on;
   }
@@ -613,15 +683,35 @@
     drawing.push([Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]);
     hint.hidden = true; redraw();
   });
+  document.querySelector('.js-new-occl').addEventListener('click', function () {
+    if (!frameImg) return;
+    if (!lanesOf(camSel.value, draftLanes).length) { toast('Сначала нарисуйте полосу', true); return; }
+    drawing = []; drawMode = 'occl'; setDrawing(true);
+    hint.textContent = 'Отметьте левый и правый край столба или другой помехи на полосе, затем «Готово». Там места никогда не будут свободными'; hint.hidden = false;
+  });
   document.querySelector('.js-new-lane').addEventListener('click', function () {
     if (!frameImg) return;
-    drawing = []; setDrawing(true);
+    drawing = []; drawMode = 'lane'; setDrawing(true);
     hint.textContent = 'Отмечайте точки там, где колёса касаются асфальта, затем «Готово»'; hint.hidden = false;
   });
   document.querySelector('.js-undo-pt').addEventListener('click', function () { if (drawing) { drawing.pop(); redraw(); } });
   document.querySelector('.js-finish-lane').addEventListener('click', function () {
     if (!drawing || drawing.length < 2) { toast('Нужно минимум 2 точки', true); return; }
     var pts = drawing.slice().sort(function (a, b) { return a[0] - b[0]; });
+    if (drawMode === 'occl') {
+      var oa = pts[0][0], ob = pts[pts.length - 1][0], mid = (oa + ob) / 2;
+      var my = pts.reduce(function (acc, q) { return acc + q[1]; }, 0) / pts.length, best = null, bd = 1e9;
+      lanesOf(camSel.value, draftLanes).forEach(function (l) {
+        if (mid < laneX0(l) - 0.05 || mid > laneX1(l) + 0.05) return;
+        var d = Math.abs(laneY(l, Math.min(laneX1(l), Math.max(laneX0(l), mid))) - my);
+        if (d < bd) { bd = d; best = l; }
+      });
+      if (!best) { toast('Помеха должна быть на одной из полос', true); return; }
+      var cp = Object.assign({}, best); cp.o = (best.o || []).concat([[oa, ob]]);
+      draftLanes[draftLanes.indexOf(best)] = cp;
+      drawing = null; drawMode = 'lane'; setDrawing(false); renderLaneList(); redraw();
+      return;
+    }
     var aspect = frameImg.naturalWidth / frameImg.naturalHeight, kind = kindSel.value;
     var first = pts[0], last = pts[pts.length - 1];
     draftLanes.push({ c: camSel.value, k: kind, p: pts,
@@ -649,10 +739,10 @@
       return fetch('/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) });
     }).then(function (r) {
       if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || 'ошибка'); });
-      selected = draftSel.slice(); lanes = draftLanes.slice(); settings.hidden = true; toast('Сохранено'); start();
+      selected = draftSel.slice(); lanes = draftLanes.slice(); settings.hidden = true; toast('Сохранено. Нажмите «Обновить», чтобы проверить с новой разметкой');
     }).catch(function (e) { toast('Не сохранилось: ' + e.message, true); });
   });
   }
 
-  start();
+  showLast();
 })();
