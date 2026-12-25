@@ -416,3 +416,7 @@ a.brand { color: var(--text); text-decoration: none; }
 @media (max-width: 640px) { .rep { grid-template-columns: 1fr; } }
 .rep.big { grid-template-columns: 1fr; }
 .rep-count { color: #ff5a5a; }
+/* footer: about on the left, links on the right */
+.foot { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 32px; row-gap: 14px; }
+.foot-copy { grid-column: 1 / -1; }
+@media (max-width: 860px) { .foot { grid-template-columns: 1fr; justify-items: center; } }
