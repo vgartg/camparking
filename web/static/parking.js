@@ -322,12 +322,13 @@
         var edgeR = c[0] + c[2], edgeL = c[0], yb = c[1] + c[3];
         var near = function (x) { var xc = Math.min(x1, Math.max(x0, x)); return Math.abs(yb - laneY(l, xc)) < Math.max(carH(l, laneLen(l, xc), aspect) * 0.6, 0.03); };
         if (Math.abs(edgeR - s0) < 0.035 && near(s0)) {
-          var rest = laneLen(l, Math.min(x1, Math.max(x0, s1))) - c[2] - (s1 - s0);
-          if (rest > 0) through.push([s1, s1 + rest]);
+          // at least half a car: the visible part may be the car's narrow end
+          var Lr = laneLen(l, Math.min(x1, Math.max(x0, s1))), rest = Math.max(Lr - c[2] - (s1 - s0), Lr * 0.5);
+          through.push([s1, s1 + rest]);
         }
         if (Math.abs(edgeL - s1) < 0.035 && near(s1)) {
-          var restL = laneLen(l, Math.min(x1, Math.max(x0, s0))) - c[2] - (s1 - s0);
-          if (restL > 0) through.push([s0 - restL, s0]);
+          var Ll = laneLen(l, Math.min(x1, Math.max(x0, s0))), restL = Math.max(Ll - c[2] - (s1 - s0), Ll * 0.5);
+          through.push([s0 - restL, s0]);
         }
       });
     });
