@@ -201,7 +201,8 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		h.Set("X-Robots-Tag", "noindex, nofollow")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
-		if r.URL.Path == "/parking" {
+		if r.URL.Path == "/parking" || strings.HasPrefix(r.URL.Path, "/static/vendor/ort-") {
+			// (the runtime's worker scripts need the same policy as the page)
 			// cross-origin isolation lets the neural network use several CPU threads
 			h.Set("Cross-Origin-Opener-Policy", "same-origin")
 			h.Set("Cross-Origin-Embedder-Policy", "require-corp")
