@@ -18,12 +18,14 @@
     <button class="btn small js-demo">Включить</button>
   </div>
 
+  <label class="field adm-search"><input type="search" id="adm-q" placeholder="Поиск: имя, квартира, телефон" autocomplete="off"></label>
   <div class="adm-table-wrap">
     <table class="adm-table">
       <thead><tr><th>Имя</th><th>Подъезд</th><th>Кв.</th><th>Логин</th><th>Был на сайте</th><th>Трафик за месяц</th><th></th></tr></thead>
       <tbody id="adm-list"><tr><td colspan="7" class="muted">Загрузка…</td></tr></tbody>
     </table>
   </div>
+  <div class="adm-pager" id="adm-pager" hidden><button class="btn small flat" id="adm-prev">‹ Назад</button><span id="adm-page" class="muted"></span><button class="btn small flat" id="adm-next">Дальше ›</button></div>
 
   <details class="fold" id="rep-fold">
     <summary><span><b>Ошибки парковки <span id="rep-count" class="rep-count"></span></b><small>Что жители отметили на снимках: поправьте разметку и удалите сообщение</small></span><svg class="fold-arrow" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>

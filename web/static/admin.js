@@ -22,6 +22,47 @@
   }
   function cell(tr, text, cls) { var td = document.createElement('td'); td.textContent = text; if (cls) td.className = cls; tr.appendChild(td); return td; }
 
+  // ---------- residents: search and pages ----------
+  var residents = [], nowTs = 0, page = 0, PAGE = 15;
+  function renderResidents() {
+    var q = ($('adm-q').value || '').trim().toLowerCase();
+    var list = residents.filter(function (u) {
+      return !q || [u.name, u.login, String(u.apt), String(u.entrance) + ' подъезд'].join(' ').toLowerCase().indexOf(q) >= 0;
+    });
+    var pages = Math.max(1, Math.ceil(list.length / PAGE));
+    page = Math.min(page, pages - 1);
+    var tb = $('adm-list'); tb.innerHTML = '';
+    if (!residents.length) tb.innerHTML = '<tr><td colspan="7" class="muted">Пока никто не зарегистрировался. Дайте соседям ссылку на сайт — вход через Дом.ру.</td></tr>';
+    else if (!list.length) tb.innerHTML = '<tr><td colspan="7" class="muted">Никого не нашлось.</td></tr>';
+    list.slice(page * PAGE, page * PAGE + PAGE).forEach(function (u) {
+      var tr = document.createElement('tr'); if (u.disabled) tr.className = 'off';
+      cell(tr, u.name + (u.demo ? ' · тест' : '') + (u.disabled ? ' · заблокирован' : ''), 'adm-name');
+      var lab = function (td, l) { td.setAttribute('data-l', l); };
+      lab(cell(tr, u.entrance), 'Подъезд'); lab(cell(tr, u.apt), 'Квартира'); lab(cell(tr, u.login, 'mono'), 'Логин');
+      lab(cell(tr, when(u.last_seen, nowTs)), 'Был на сайте'); lab(cell(tr, mb(u.traffic || 0)), 'Трафик');
+      var acts = cell(tr, '', 'adm-actions');
+      function btn(label, action, cls) {
+        var b = document.createElement('button'); b.className = 'btn small ' + (cls || 'flat'); b.textContent = label;
+        b.addEventListener('click', function () {
+          if (action === 'delete' && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Точно удалить?'; return; }
+          post('/api/admin/residents/' + encodeURIComponent(u.id) + '/' + action).then(function (j) { keepBackup(j.backup); load(); })
+            .catch(function (e) { toast(e.message, true); });
+        });
+        acts.appendChild(b);
+      }
+      btn(u.disabled ? 'Разблокировать' : 'Заблокировать', u.disabled ? 'unblock' : 'block');
+      btn('Удалить', 'delete', 'flat danger');
+      tb.appendChild(tr);
+    });
+    var pg = $('adm-pager');
+    pg.hidden = pages < 2;
+    $('adm-page').textContent = (page + 1) + ' из ' + pages + ' · всего ' + list.length;
+    $('adm-prev').disabled = page === 0; $('adm-next').disabled = page >= pages - 1;
+  }
+  $('adm-q').addEventListener('input', function () { page = 0; renderResidents(); });
+  $('adm-prev').addEventListener('click', function () { page--; renderResidents(); $('adm-q').scrollIntoView({ block: 'start' }); });
+  $('adm-next').addEventListener('click', function () { page++; renderResidents(); $('adm-q').scrollIntoView({ block: 'start' }); });
+
   function render(st) {
     keepBackup(st.backup);
     var t = st.traffic || {}, media = 0, residentsT = 0;
@@ -45,28 +86,7 @@
 
     if (st.last_backup) $('bk-last').textContent = 'Последняя копия: ' + when(st.last_backup, st.now) + '. Делаются каждые 6 часов';
     else $('bk-last').textContent = 'Копий ещё не было. Первая появится в течение 6 часов';
-    var tb = $('adm-list'); tb.innerHTML = '';
-    if (!st.residents.length) { tb.innerHTML = '<tr><td colspan="7" class="muted">Пока никто не зарегистрировался. Дайте соседям ссылку на сайт — вход через Дом.ру.</td></tr>'; }
-    st.residents.forEach(function (u) {
-      var tr = document.createElement('tr'); if (u.disabled) tr.className = 'off';
-      cell(tr, u.name + (u.demo ? ' · тест' : '') + (u.disabled ? ' · заблокирован' : ''));
-      var lab = function (td, l) { td.setAttribute('data-l', l); };
-      lab(cell(tr, u.entrance), 'Подъезд'); lab(cell(tr, u.apt), 'Квартира'); lab(cell(tr, u.login, 'mono'), 'Логин');
-      lab(cell(tr, when(u.last_seen, st.now)), 'Был на сайте'); lab(cell(tr, mb(u.traffic || 0)), 'Трафик');
-      var acts = cell(tr, '', 'adm-actions');
-      function btn(label, action, cls) {
-        var b = document.createElement('button'); b.className = 'btn small ' + (cls || 'flat'); b.textContent = label;
-        b.addEventListener('click', function () {
-          if (action === 'delete' && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Точно удалить?'; return; }
-          post('/api/admin/residents/' + encodeURIComponent(u.id) + '/' + action).then(function (j) { keepBackup(j.backup); load(); })
-            .catch(function (e) { toast(e.message, true); });
-        });
-        acts.appendChild(b);
-      }
-      btn(u.disabled ? 'Разблокировать' : 'Заблокировать', u.disabled ? 'unblock' : 'block');
-      btn('Удалить', 'delete', 'flat danger');
-      tb.appendChild(tr);
-    });
+    residents = st.residents; nowTs = st.now; renderResidents();
 
     var cb = $('adm-cams'); cb.innerHTML = '';
     (st.cameras || []).forEach(function (c) {
@@ -119,7 +139,7 @@
         el.innerHTML = '<div class="rep-pic"><img alt=""></div><div class="rep-info"><div class="rep-kind"></div><div class="rep-meta"></div><div class="rep-text"></div><div><button class="btn small flat danger">Удалить</button></div></div>';
         el.querySelector('img').src = rp.img;
         el.querySelector('img').addEventListener('click', function () { el.classList.toggle('big'); });
-        el.querySelector('.rep-kind').textContent = (KINDS[rp.kind] || rp.kind) + (rp.has_point ? '' : ' (без отметки на снимке)');
+        el.querySelector('.rep-kind').textContent = (KINDS[rp.kind] || rp.kind) + (rp.has_point ? (rp.points && rp.points.length > 1 ? ' · мест: ' + rp.points.length : '') : ' (без отметки на снимке)');
         el.querySelector('.rep-meta').textContent = rp.cam_name + ' · ' + rp.by + ' · ' + new Date(rp.at * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
         el.querySelector('.rep-text').textContent = rp.comment || '';
         el.querySelector('button').addEventListener('click', function () {
