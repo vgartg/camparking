@@ -3,6 +3,15 @@
   <section class="panel">
     <h1>Вход</h1>
     {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
+    {{if .TwoFA}}
+    <p>Введите 6-значный код из приложения-аутентификатора.</p>
+    <form method="post" action="/login/2fa" class="form">
+      <label class="field"><svg><use href="#i-lock"/></svg>
+        <input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" placeholder="Код" aria-label="Код" autocomplete="one-time-code" required autofocus></label>
+      <button class="btn red wide" type="submit">Подтвердить</button>
+    </form>
+    <p class="small-note">Код меняется каждые 30 секунд. <a href="/login">Начать вход заново</a></p>
+    {{else}}
     {{if .Deleted}}<div class="ok-note">Аккаунт удалён вместе со всеми данными.</div>{{end}}
     <form method="post" action="/login" class="form">
       <label class="field"><svg><use href="#i-user"/></svg>
@@ -14,6 +23,7 @@
     <div class="or"><span>или</span></div>
     <a class="btn wide" href="/join">Войти через Дом.ру</a>
     <p class="small-note">Первый раз здесь или забыли пароль? Войдите через свой аккаунт Дом.ру — по телефону или номеру договора. Аккаунт квартиры будет тот же. <a href="/help">Как это работает</a></p>
+    {{end}}
   </section>
 </div>
 {{end}}

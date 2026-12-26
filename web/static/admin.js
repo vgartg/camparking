@@ -36,7 +36,7 @@
     else if (!list.length) tb.innerHTML = '<tr><td colspan="7" class="muted">Никого не нашлось.</td></tr>';
     list.slice(page * PAGE, page * PAGE + PAGE).forEach(function (u) {
       var tr = document.createElement('tr'); if (u.disabled) tr.className = 'off';
-      cell(tr, u.name + (u.demo ? ' · тест' : '') + (u.disabled ? ' · заблокирован' : ''), 'adm-name');
+      cell(tr, u.name + (u.demo ? ' · тест' : '') + (u.disabled ? (u.auto_off ? ' · нет доступа в Дом.ру' : ' · заблокирован') : ''), 'adm-name');
       var lab = function (td, l) { td.setAttribute('data-l', l); };
       lab(cell(tr, u.entrance), 'Подъезд'); lab(cell(tr, u.apt), 'Квартира'); lab(cell(tr, u.login, 'mono'), 'Логин');
       lab(cell(tr, when(u.last_seen, nowTs)), 'Был на сайте'); lab(cell(tr, mb(u.traffic || 0)), 'Трафик');
@@ -75,7 +75,7 @@
       ['Жителей', active + (st.residents.length > active ? ' (+' + (st.residents.length - active) + ' заблок.)' : '')],
       ['Видео жителей сейчас', live.active + ' из ' + live.max],
       ['Видео жителей сегодня', Math.round(live.used_min) + ' из ' + Math.round(live.budget_min) + ' мин'],
-      ['Трафик сайта за месяц', mb(total) + ' из ~100 ГБ'],
+      ['Трафик сайта за месяц', mb(total) + ' из 3 ТБ'],
       ['Ваш трафик', mb(st.owner_traffic || 0)],
       ['Трафик жителей', mb(residentsT)],
     ].forEach(function (x) {
@@ -84,6 +84,7 @@
       $('adm-stats').appendChild(d);
     });
 
+    tfShow(!!st.totp);
     if (st.last_backup) $('bk-last').textContent = 'Последняя копия: ' + when(st.last_backup, st.now) + '. Делаются каждые 6 часов';
     else $('bk-last').textContent = 'Копий ещё не было. Первая появится в течение 6 часов';
     residents = st.residents; nowTs = st.now; renderResidents();
@@ -111,6 +112,52 @@
       var el = $('adm-demo-code'), till = new Date(j.until * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
       el.textContent = 'Откройте сайт в другом браузере или в режиме инкогнито → «Войти через Дом.ру» → телефон +7 (000) 000-00-00 (после +7 только нули, не 900) → договор «Тестовый» → код ' + j.code + ' (до ' + till + ')';
       el.hidden = false;
+    }).catch(function (e) { toast(e.message, true); });
+  });
+
+  function loadNotices() {
+    fetch('/api/admin/notices').then(function (r) { return r.json(); }).then(function (j) {
+      var box = $('adm-notices'), ul = $('adm-notices-list'), list = (j.notices || []).slice().reverse();
+      ul.innerHTML = ''; box.hidden = !list.length;
+      list.forEach(function (n) {
+        var li = document.createElement('li'), t = document.createElement('small');
+        t.textContent = when(n.at, j.now); li.appendChild(t); li.appendChild(document.createTextNode(' ' + n.text)); ul.appendChild(li);
+      });
+    }).catch(function () {});
+  }
+  document.querySelector('.js-notices-clear').addEventListener('click', function () {
+    post('/api/admin/notices/clear').then(loadNotices).catch(function (e) { toast(e.message, true); });
+  });
+  document.querySelector('.js-check-access').addEventListener('click', function (ev) {
+    var b = ev.currentTarget; b.disabled = true; b.textContent = 'Проверяю…';
+    post('/api/admin/check-access').then(function (j) {
+      toast('Проверено: ' + j.checked + (j.blocked ? ', заблокировано: ' + j.blocked : ', у всех доступ есть'));
+      load(); loadNotices();
+    }).catch(function (e) { toast(e.message, true); })
+      .then(function () { b.disabled = false; b.textContent = 'Проверить сейчас'; });
+  });
+  loadNotices();
+
+  // ---------- two-step sign-in ----------
+  function tfShow(on) {
+    $('tf-on').hidden = !on; $('tf-off').hidden = on; $('tf-setup').hidden = true;
+    $('tf-sum').textContent = on ? 'Включён' : 'Выключен — рекомендуем включить';
+  }
+  document.querySelector('.js-tf-setup').addEventListener('click', function () {
+    post('/api/admin/2fa/setup').then(function (j) {
+      $('tf-qr').src = j.qr; $('tf-secret').textContent = j.secret;
+      $('tf-setup').hidden = false; $('tf-off').hidden = true; $('tf-code').focus();
+    }).catch(function (e) { toast(e.message, true); });
+  });
+  document.querySelector('.js-tf-enable').addEventListener('click', function () {
+    post('/api/admin/2fa/enable', { code: $('tf-code').value }).then(function () {
+      $('tf-code').value = ''; $('tf-qr').removeAttribute('src'); $('tf-secret').textContent = '';
+      tfShow(true); toast('Вход в два шага включён');
+    }).catch(function (e) { toast(e.message, true); });
+  });
+  document.querySelector('.js-tf-disable').addEventListener('click', function () {
+    post('/api/admin/2fa/disable', { code: $('tf-off-code').value }).then(function () {
+      $('tf-off-code').value = ''; tfShow(false); toast('Вход в два шага выключен');
     }).catch(function (e) { toast(e.message, true); });
   });
 

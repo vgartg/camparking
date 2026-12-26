@@ -1,0 +1,12 @@
+{{define "content"}}
+{{if .Nav}}{{template "nav" .}}{{end}}
+<article class="doc status">
+  <h1>Статус сервиса</h1>
+  <div class="st-sum st-{{.Level}}">{{if eq .Level "ok"}}Всё работает{{else if eq .Level "warn"}}Идёт проверка{{else}}Есть проблемы{{end}}</div>
+  <ul class="st-list">
+    {{range .Rows}}<li class="st-{{.Level}}"><span class="st-dot"></span><div><b>{{.Name}}</b><small>{{.Note}}</small></div><span class="st-state">{{.State}}</span></li>
+    {{end}}
+  </ul>
+  <p class="small-note">Обновлено в {{.Checked}} по Москве. Если страница не открывается совсем — сайт недоступен целиком; если открывается, а камеры нет — смотрите строку «Связь с Дом.ру». Вопросы — в Telegram <a href="https://t.me/vgartg" target="_blank" rel="noopener">@vgartg</a>.</p>
+</article>
+{{end}}

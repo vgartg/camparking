@@ -21,6 +21,7 @@ type residentView struct {
 	Login    string `json:"login"`
 	Created  int64  `json:"created"`
 	Disabled bool   `json:"disabled"`
+	AutoOff  bool   `json:"auto_off,omitempty"`
 	LastSeen int64  `json:"last_seen,omitempty"`
 	Traffic  int64  `json:"traffic"`
 	Demo     bool   `json:"demo,omitempty"`
@@ -40,7 +41,7 @@ func (a *App) apiAdminState(w http.ResponseWriter, r *http.Request) {
 	views := make([]residentView, 0, len(list))
 	for _, u := range list {
 		views = append(views, residentView{ID: u.ID, Name: u.Name, Entrance: u.Entrance, Apt: u.Apt, Login: u.Login,
-			Created: u.Created, Disabled: u.Disabled, LastSeen: seen[u.ID], Traffic: traffic[u.ID], Demo: u.Demo})
+			Created: u.Created, Disabled: u.Disabled, AutoOff: u.AutoOff, LastSeen: seen[u.ID], Traffic: traffic[u.ID], Demo: u.Demo})
 	}
 	prefs := a.prefs.Get(ctx)
 	var cams []entranceCam
@@ -62,6 +63,7 @@ func (a *App) apiAdminState(w http.ResponseWriter, r *http.Request) {
 		"owner_traffic": traffic["a"],
 		"last_backup":   a.lastBackupAt(r.Context()),
 		"now":           time.Now().Unix(),
+		"totp":          a.totp.Enabled(ctx),
 	})
 }
 

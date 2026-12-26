@@ -9,6 +9,19 @@
 
   <div class="adm-stats" id="adm-stats"></div>
 
+  <div class="adm-notices" id="adm-notices" hidden>
+    <div class="adm-notices-head"><b>События</b><button class="btn small flat js-notices-clear">Прочитано</button></div>
+    <ul id="adm-notices-list"></ul>
+  </div>
+
+  <div class="adm-demo">
+    <div>
+      <b>Проверка доступа жителей</b>
+      <p class="muted">Раз в сутки сайт спрашивает у Дом.ру, есть ли у каждого жителя ещё доступ к камерам дома. Если житель переехал или договор закрыт — аккаунт блокируется сам, а здесь появится событие. Вернётся доступ — после входа через Дом.ру блокировка снимется.</p>
+    </div>
+    <button class="btn small js-check-access">Проверить сейчас</button>
+  </div>
+
   <div class="adm-demo">
     <div>
       <b>Тестовый вход</b>
@@ -33,11 +46,32 @@
   </details>
 
   <details class="fold">
-    <summary><span><b>Резервные копии</b><small id="bk-last">Каждые 6 часов, в ваш закрытый репозиторий на GitHub</small></span><svg class="fold-arrow" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>
+    <summary><span><b>Вход в два шага</b><small id="tf-sum">Код из приложения на телефоне после пароля</small></span><svg class="fold-arrow" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>
     <div class="fold-body">
-      <p class="muted">Раз в 6 часов GitHub забирает с сайта копию жителей, настроек камер и разметки парковки и кладёт её в закрытый репозиторий <b>camparking-backups</b>. Копия зашифрована ключом, который есть только у вас: <code>~/camparking-backup-key.txt</code>. Сохраните его ещё и в менеджер паролей: без ключа копию не открыть.</p>
+      <p class="muted">Даже если кто-то узнает пароль владельца, без кода с вашего телефона он не войдёт. Подойдёт любое приложение-аутентификатор: Яндекс Ключ, Google Authenticator, Microsoft Authenticator, Aegis. Жителей это не касается.</p>
+      <div id="tf-off"><button class="btn small fit js-tf-setup">Включить</button></div>
+      <div id="tf-setup" class="tf-setup" hidden>
+        <img id="tf-qr" alt="QR-код для приложения" width="200" height="200">
+        <div>
+          <p class="muted">1. Отсканируйте QR-код в приложении или введите ключ вручную:</p>
+          <code id="tf-secret" class="tf-secret"></code>
+          <p class="muted">2. Введите код, который покажет приложение:</p>
+          <div class="tf-row"><label class="field"><input id="tf-code" inputmode="numeric" maxlength="7" placeholder="123456" autocomplete="one-time-code"></label><button class="btn small red js-tf-enable">Подтвердить</button></div>
+        </div>
+      </div>
+      <div id="tf-on" hidden>
+        <p class="muted">Включён. Чтобы выключить, введите текущий код. Если телефон потерян — выполните на сервере <code>sudo systemd-run --pipe --wait -p User=camparking -p EnvironmentFile=/etc/camparking.env /opt/camparking/app disable-2fa</code>.</p>
+        <div class="tf-row"><label class="field"><input id="tf-off-code" inputmode="numeric" maxlength="7" placeholder="Код" autocomplete="one-time-code"></label><button class="btn small flat danger js-tf-disable">Выключить</button></div>
+      </div>
+    </div>
+  </details>
+
+  <details class="fold">
+    <summary><span><b>Резервные копии</b><small id="bk-last">Каждые 6 часов, зашифрованные</small></span><svg class="fold-arrow" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>
+    <div class="fold-body">
+      <p class="muted">Раз в 6 часов сервер сохраняет копию жителей, настроек камер и разметки парковки в <code>/var/lib/camparking/backups</code> и хранит 90 дней; когда получается, GitHub ещё забирает её в закрытый репозиторий <b>camparking-backups</b>. Копия зашифрована ключом, который есть только у вас: <code>~/camparking-backup-key.txt</code>. Сохраните его ещё и в менеджер паролей: без ключа копию не открыть.</p>
       <p class="muted">Чтобы восстановить, расшифруйте файл (<code>go run . decrypt-backup ~/camparking-backup-key.txt &lt; файл.cpb &gt; backup.json</code>) и загрузите его сюда. Восстановление ничего не затирает: вернутся только пропавшие жители, а настройки и разметка — только если их сейчас нет.</p>
-      <label class="btn small"><input type="file" id="bk-file" accept=".json,application/json" hidden><span>Восстановить из файла</span></label>
+      <label class="btn small fit"><input type="file" id="bk-file" accept=".json,application/json" hidden><span>Восстановить из файла</span></label>
     </div>
   </details>
 

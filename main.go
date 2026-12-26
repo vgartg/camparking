@@ -27,6 +27,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "migrate-import" {
 		os.Exit(runMigrateImport(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "disable-2fa" {
+		os.Exit(runDisable2FA())
+	}
 	if len(os.Args) > 1 && os.Args[1] == "decrypt-backup" {
 		os.Exit(runDecrypt(os.Args[2:]))
 	}
@@ -43,6 +46,8 @@ func main() {
 	}
 	if !cfg.InsecureDev {
 		go app.canon.watch(context.Background())
+		go app.accessLoop(context.Background())
+		go func() { time.Sleep(time.Minute); app.statusLoop(context.Background()) }()
 	}
 	if dir := os.Getenv("LOCAL_BACKUP_DIR"); dir != "" {
 		go app.localBackups(context.Background(), dir)

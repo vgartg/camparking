@@ -356,6 +356,13 @@ func (a *App) joinFinish(w http.ResponseWriter, r *http.Request, ctx context.Con
 		}
 	}
 	if found {
+		if res.Disabled && res.AutoOff && !demo {
+			// blocked by the access check, and Dom.ru just confirmed the apartment again
+			if r2, err := a.users.SetDisabled(ctx, res.ID, false); err == nil {
+				res = r2
+				a.notices.Add(ctx, "Жилец "+residentLabel(res)+" снова вошёл через Дом.ру с доступом к дому — блокировка снята.")
+			}
+		}
 		if res.Disabled {
 			a.joinFail(w, "start", errors.New("Аккаунт этой квартиры заблокирован владельцем сайта"), nil)
 			return

@@ -56,6 +56,9 @@ type App struct {
 
 	backupHashKey []byte
 	canon         *canonical
+	notices       *NoticeStore
+	status        *statusProbe
+	totp          *TOTP
 	lastBackup    atomic.Int64
 
 	devMu    sync.Mutex
@@ -110,13 +113,16 @@ func newApp(cfg Config) (*App, error) {
 		reports:       &ReportsStore{store: store},
 		backupHashKey: cfg.deriveKey("backup-hash"),
 		canon:         newCanonical(),
+		notices:       &NoticeStore{store: store},
+		status:        &statusProbe{started: time.Now()},
+		totp:          &TOTP{store: store},
 		seen:          map[string]time.Time{},
 		seenSave:      map[string]time.Time{},
 		accounts:      map[string]*account{},
 		joins:         &joins{m: map[string]*joinState{}},
 		win:           &Window{},
 	}
-	for _, p := range []string{"login", "setup", "home", "parking", "admin", "join", "account", "privacy", "consent", "terms", "license", "help"} {
+	for _, p := range []string{"login", "setup", "home", "parking", "admin", "join", "account", "privacy", "consent", "terms", "license", "help", "status"} {
 		t, err := template.New("").Funcs(template.FuncMap{"asset": assetURL, "version": appVersion, "year": func() int { return time.Now().In(moscow).Year() }}).ParseFS(templateFS, "web/templates/layout.html", "web/templates/nav.html", "web/templates/"+p+".html")
 		if err != nil {
 			return nil, err
@@ -159,11 +165,13 @@ func (a *App) routes() http.Handler {
 	})
 	mux.HandleFunc("GET /login", a.loginPage)
 	mux.HandleFunc("POST /login", a.loginSubmit)
+	mux.HandleFunc("POST /login/2fa", a.loginSecondStep)
 	mux.HandleFunc("GET /privacy", a.staticPage("privacy"))
 	mux.HandleFunc("GET /consent", a.staticPage("consent"))
 	mux.HandleFunc("GET /terms", a.staticPage("terms"))
 	mux.HandleFunc("GET /license", a.staticPage("license"))
 	mux.HandleFunc("GET /help", a.staticPage("help"))
+	mux.HandleFunc("GET /status", a.statusPage)
 	mux.HandleFunc("GET /join", a.joinPage)
 	mux.Handle("POST /join/phone", a.public(a.joinPhone))
 	mux.Handle("POST /join/account", a.public(a.joinAccount))
@@ -209,6 +217,12 @@ func (a *App) routes() http.Handler {
 	mux.Handle("GET /api/admin/reports", a.admin(a.apiAdminReports))
 	mux.Handle("POST /api/admin/restore-file", a.admin(a.apiAdminRestoreFile))
 	mux.Handle("POST /api/admin/migrate-ticket", a.admin(a.apiAdminMigrateTicket))
+	mux.Handle("GET /api/admin/notices", a.admin(a.apiAdminNotices))
+	mux.Handle("POST /api/admin/2fa/setup", a.admin(a.apiAdmin2FASetup))
+	mux.Handle("POST /api/admin/2fa/enable", a.admin(a.apiAdmin2FAEnable))
+	mux.Handle("POST /api/admin/2fa/disable", a.admin(a.apiAdmin2FADisable))
+	mux.Handle("POST /api/admin/notices/clear", a.admin(a.apiAdminNoticesClear))
+	mux.Handle("POST /api/admin/check-access", a.admin(a.apiAdminCheckAccess))
 	mux.Handle("POST /api/admin/reports/{id}/delete", a.admin(a.apiAdminReportDelete))
 	return a.canon.middleware(securityHeaders(a.meter(mux)))
 }
@@ -435,6 +449,10 @@ func (a *App) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		data["Error"] = "Неверный логин или пароль."
 		a.render(w, "login", data)
+		return
+	}
+	if subject == "a" && a.totp.Enabled(r.Context()) {
+		a.startSecondStep(w, r)
 		return
 	}
 	slog.Info("login ok", "ip", ip, "who", subject[:1])

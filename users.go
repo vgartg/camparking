@@ -53,6 +53,7 @@ type Resident struct {
 	Created  int64    `json:"c"`
 	Consent  string   `json:"cs"` // version and time of the consent to data processing
 	Disabled bool     `json:"d,omitempty"`
+	AutoOff  bool     `json:"ao,omitempty"`   // blocked by the daily Dom.ru access check
 	Demo     bool     `json:"demo,omitempty"` // test account of the owner
 }
 
@@ -342,7 +343,7 @@ func (u *UsersStore) SetProfile(ctx context.Context, id string, p Profile) (Resi
 }
 
 func (u *UsersStore) SetDisabled(ctx context.Context, id string, off bool) (Resident, error) {
-	return u.update(ctx, id, func(r *Resident) { r.Disabled = off; r.Ver++ })
+	return u.update(ctx, id, func(r *Resident) { r.Disabled = off; r.AutoOff = false; r.Ver++ })
 }
 
 func (u *UsersStore) Delete(ctx context.Context, id string) error {
