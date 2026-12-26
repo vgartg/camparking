@@ -9,7 +9,7 @@
   var PERSON = 0, VEHICLES = { 2: 1, 5: 1, 7: 1 };
   var MIN_SCORE = 0.35, LANE_SCORE = 0.25, WEAK_SCORE = 0.1, NEAR_H = 0.03, SAMPLES = 300;
   // a lane drawn up to this close to the frame edge is taken as going on to it
-  var EDGE_SNAP = 0.06, EDGE_KEEP = 0.1;
+  var EDGE_SNAP = 0.06, EDGE_KEEP = 0.03;
   var ORT_DIR = '/static/vendor/ort-1.31.1/', MODEL_URL = '/static/models/yolox-tiny/yolox_tiny.onnx', NET = 416;
   var ADMIN = !!boot.admin;
 
@@ -430,7 +430,9 @@
           if (atL) a0 += laneLen(l, a0, scale) * EDGE_KEEP;
           if (atR) a1 -= laneLen(l, a1, scale) * EDGE_KEEP;
         }
-        var nd = atL || atR ? Math.min(need, 1.05) : need;
+        // the kerb goes on behind the edge: there is room to park even if a
+        // twentieth of the car would stand outside the picture
+        var nd = atL || atR ? 0.95 : need;
         // pack whole cars one by one (they get smaller further away), then spread the slack
         var slots = [], x = a0;
         while (true) {
@@ -441,7 +443,11 @@
         var gap = slots.length ? (a1 - x) / (slots.length + 1) : 0, pos = a0 + gap;
         slots.forEach(function (sl) {
           var cx = Math.min(1, Math.max(0, pos + sl * nd / 2)), sh = carH(l, sl, aspect), cy = laneY(l, clampX(cx));
-          spots.push([cx - sl / 2, cy - sh, sl, sh]);
+          var sx0 = cx - sl / 2, sx1 = cx + sl / 2;
+          if (atL || atR) { sx0 = Math.max(0.005, sx0); sx1 = Math.min(0.995, sx1); }
+          var spot = [sx0, cy - sh, sx1 - sx0, sh];
+          if (atL || atR) spot.edge = true;
+          spots.push(spot);
           pos += sl * nd + gap;
         });
         run = -1;
@@ -452,7 +458,7 @@
     // a place found only by narrowing cars standing nose to the camera must
     // still be at least partly clear of their whole boxes
     spots = spots.filter(function (b) {
-      if (b[0] < 0.01 || b[0] + b[2] > 0.99) return false;
+      if (!b.edge && (b[0] < 0.01 || b[0] + b[2] > 0.99)) return false;
       if (l.k !== 'p') {
         var clear = 0;
         for (var k = 0; k <= 20; k++) {
