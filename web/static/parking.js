@@ -521,6 +521,18 @@
     var h = Math.floor(m / 60);
     return h + ' ' + plural(h, 'час', 'часа', 'часов') + ' назад';
   }
+  // the big total in front of the status line: what people come for
+  function setStatus(total, text) {
+    statusEl.textContent = '';
+    if (total != null) {
+      var b = document.createElement('b');
+      b.className = 'pk-total' + (total ? '' : ' zero');
+      b.textContent = total ? 'Свободно ' + total + ' ' + plural(total, 'место', 'места', 'мест') : 'Свободных мест нет';
+      statusEl.appendChild(b);
+      statusEl.appendChild(document.createTextNode(' · '));
+    }
+    statusEl.appendChild(document.createTextNode(text));
+  }
   function atTime(unix) { return new Date(unix * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); }
   var refreshBtn = document.querySelector('.js-refresh');
 
@@ -543,11 +555,14 @@
         grid.appendChild(el);
       });
     }
-    var now = Date.now() / 1000, msg = '';
-    if (last) msg = 'Парковку проверяли ' + ago(now - last.at) + ' (в ' + atTime(last.at) + ').';
+    var now = Date.now() / 1000, msg = '', sum = null;
+    if (last) {
+      msg = 'проверка ' + ago(now - last.at) + ' (в ' + atTime(last.at) + ').';
+      sum = last.cams.reduce(function (s, c) { return s + (c.free || 0); }, 0);
+    }
     if (st.running_by) msg += ' Сейчас идёт новая проверка — обновите страницу через минуту.';
     else if (st.next_allowed) msg += ' Следующую проверку можно запустить в ' + atTime(st.next_allowed) + '.';
-    statusEl.textContent = msg || 'Нажмите «Обновить», чтобы проверить парковку.';
+    if (msg) setStatus(sum, msg); else statusEl.textContent = 'Нажмите «Обновить», чтобы проверить парковку.';
     refreshBtn.disabled = !st.can_check;
   }
 
@@ -647,12 +662,12 @@
       }, Promise.resolve());
     }).then(function () {
       progressDone();
-      statusEl.textContent = 'Обновлено в ' + hhmm() + (failed ? ' · не удалось проверить камер: ' + failed : '') +
-        (noLanes ? ' · без разметки камер: ' + noLanes : '') + '.';
+      setStatus(failed < list.length ? total : null, 'обновлено в ' + hhmm() + (failed ? ' · не удалось проверить камер: ' + failed : '') +
+        (noLanes ? ' · без разметки камер: ' + noLanes : '') + '.');
       if (token && shared.length && failed < list.length) {
         return fetch('/api/parking/result', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token, cams: shared }) })
           .then(function () { return loadState(); })
-          .then(function (st) { if (!ADMIN && st.next_allowed) statusEl.textContent += ' Следующую проверку можно запустить в ' + atTime(st.next_allowed) + '.'; refreshBtn.disabled = !st.can_check; });
+          .then(function (st) { if (!ADMIN && st.next_allowed) statusEl.appendChild(document.createTextNode(' Следующую проверку можно запустить в ' + atTime(st.next_allowed) + '.')); refreshBtn.disabled = !st.can_check; });
       }
     }).catch(function (e) {
       progressDone();

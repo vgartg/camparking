@@ -176,6 +176,8 @@ svg.inline { width: 13px; height: 13px; fill: var(--muted); vertical-align: -2px
 .pk-summary { display: flex; gap: 20px; align-items: center; background: var(--card); border-radius: var(--radius); padding: 20px 22px; margin-bottom: 18px; flex-wrap: wrap; }
 .pk-side { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 220px; }
 .pk-status { color: var(--muted); font-size: calc(17px * var(--fs)); }
+.pk-total { color: #3ccf6e; font-weight: 700; font-size: calc(20px * var(--fs)); }
+.pk-total.zero { color: var(--text, #e8e8e8); }
 .pk-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .pk-grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
 .pk-card { background: var(--card); border-radius: var(--radius); overflow: hidden; }
