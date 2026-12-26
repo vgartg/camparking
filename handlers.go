@@ -158,6 +158,7 @@ func (a *App) routes() http.Handler {
 		w.Write(data)
 	})
 	mux.HandleFunc("GET /api/backup", a.apiBackup)
+	mux.HandleFunc("GET /api/train-frames", a.apiTrainFrames)
 	mux.HandleFunc("GET /api/migrate-export", a.apiMigrateExport)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Instance", a.canon.instance)

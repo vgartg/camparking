@@ -69,7 +69,7 @@ func (c *canonical) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := strings.ToLower(r.Host)
 		if (c.ready.Load() || c.force) && host != c.host && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
-			r.URL.Path != "/healthz" && r.URL.Path != "/api/backup" && !strings.HasPrefix(host, "localhost") && !strings.HasPrefix(host, "127.") {
+			r.URL.Path != "/healthz" && r.URL.Path != "/api/backup" && r.URL.Path != "/api/train-frames" && !strings.HasPrefix(host, "localhost") && !strings.HasPrefix(host, "127.") {
 			http.Redirect(w, r, "https://"+c.host+r.URL.RequestURI(), http.StatusFound)
 			return
 		}
