@@ -8,6 +8,8 @@
   // COCO classes of YOLOX: 0 person, 2 car, 5 bus, 7 truck
   var PERSON = 0, VEHICLES = { 2: 1, 5: 1, 7: 1 };
   var MIN_SCORE = 0.35, LANE_SCORE = 0.25, WEAK_SCORE = 0.1, NEAR_H = 0.03, SAMPLES = 300;
+  // a lane drawn up to this close to the frame edge is taken as going on to it
+  var EDGE_SNAP = 0.06, EDGE_KEEP = 0.1;
   var ORT_DIR = '/static/vendor/ort-1.31.1/', MODEL_URL = '/static/models/yolox-tiny/yolox_tiny.onnx', NET = 416;
   var ADMIN = !!boot.admin;
 
@@ -206,7 +208,7 @@
 
   function detectFrame(session, img, camLanes, onTile) {
     var W = img.naturalWidth, H = img.naturalHeight;
-    var tiles = tilesFor(W, H, camLanes), raw = [], people = [], weak = [], done = 0;
+    var tiles = tilesFor(W, H, camLanes), raw = [], people = [], weak = [], all = [], done = 0;
     return tiles.reduce(function (p, tile) {
       return p.then(function () {
         var t = tile.r;
@@ -215,6 +217,7 @@
             var bb = pr.bbox, b = [(t[0] + bb[0]) / W, (t[1] + bb[1]) / H, bb[2] / W, bb[3] / H];
             // unsure "maybe a car" (rain, glare, darkness): never drawn, but no
             // free place may be shown on top of it
+            if (pr.cls === 'car') all.push(b);
             if (pr.score < tile.score) { if (pr.cls === 'car') weak.push(b); return; }
             if (pr.cls === 'person') { people.push(b); return; }
             // a box touching an inner tile edge is a cut-off car: another tile sees it whole
@@ -226,7 +229,7 @@
           if (onTile) onTile(++done, tiles.length);
         });
       });
-    }, Promise.resolve()).then(function () { return { cars: mergeBoxes(raw, W / H), people: people, weak: weak }; });
+    }, Promise.resolve()).then(function () { return { cars: mergeBoxes(raw, W / H), people: people, weak: weak, all: all }; });
   }
 
   function mergeBoxes(raw, aspect) {
@@ -276,8 +279,13 @@
   // Every point of the lane is: taken (a car stands there), hidden (something
   // closer to the camera covers it, so we can't know) or free. A free stretch
   // counts only for as many whole cars as really fit into it.
-  function analyzeLane(l, cars, people, aspect, weak) {
-    var x0 = laneX0(l), x1 = laneX1(l);
+  function analyzeLane(l, cars, people, aspect, weak, all) {
+    var x0 = laneX0(l) < EDGE_SNAP ? 0 : laneX0(l), x1 = laneX1(l) > 1 - EDGE_SNAP ? 1 : laneX1(l);
+    var clampX = function (x) { return Math.min(x1, Math.max(x0, x)); };
+    var onLane = function (b) {
+      var xc = clampX(b[0] + b[2] / 2);
+      return Math.abs(b[1] + b[3] - laneY(l, xc)) < Math.max(carH(l, laneLen(l, xc), aspect) * 0.6, 0.03);
+    };
     var attached = [], others = [];
     cars.forEach(function (c) {
       var xc = c[0] + c[2] / 2, yb = c[1] + c[3];
@@ -297,23 +305,38 @@
       });
     }
     // calibrate the car size of this lane from cars standing on it right now
-    var scale = 1, needAbs = 0;
-    var ratios = attached.map(function (c) { return c[2] / laneLen(l, Math.min(x1, Math.max(x0, c[0] + c[2] / 2))); });
+    var scale = 1;
     // Calibration may only shrink the marked car size: detected boxes are often
     // wider than the car (shadows, angle), and growing spots hides real places.
     if (l.k === 'p') {
+      var ratios = attached.map(function (c) { return c[2] / laneLen(l, clampX(c[0] + c[2] / 2)); });
       if (ratios.length >= 2) scale = Math.min(1.0, Math.max(0.7, median(ratios)));
-    } else if (ratios.length >= 2) {
-      // cars facing the camera stand at an angle: their boxes overlap their
-      // neighbours', so a free place needs less than one full box width
-      scale = Math.min(1.0, Math.max(0.7, median(ratios)));
-      var byX = attached.slice().sort(function (a, b) { return a[0] - b[0]; }), ov = [];
-      for (var q = 1; q < byX.length; q++) {
-        var prev = byX[q - 1], cur = byX[q], d = prev[0] + prev[2] - cur[0];
-        if (d > -prev[2] * 0.5) ov.push(Math.max(0, d) / Math.min(prev[2], cur[2]));
-      }
-      needAbs = ov.length ? Math.min(0.3, median(ov)) : 0;
     }
+    // What part of the lane each car takes. Along the kerb: its whole box.
+    // Nose or tail to the camera: the box also holds the body going away from
+    // the camera, and off the middle of the picture that body leans over the
+    // neighbour place. On the lane such a car takes only its own width, at the
+    // side of the box facing the frame edge (depth runs to the middle).
+    var foot = function (b) {
+      var w = laneLen(l, clampX(b[0] + b[2] / 2));
+      if (l.k === 'p' || b[2] <= w) return [b[0], b[0] + b[2]];
+      var t = Math.min(1, Math.max(-1, (b[0] + b[2] / 2 - 0.5) / 0.35));
+      var mid = b[0] + b[2] / 2 + t * (b[2] - w) / 2;
+      return [mid - w / 2, mid + w / 2];
+    };
+    var spans = attached.map(function (c) {
+      var f = foot(c), box = [c[0], c[0] + c[2]];
+      if (f[0] === box[0] && f[1] === box[1]) return box;
+      // another "maybe a car" (even a weak or merged one) standing in the part
+      // freed from the box: keep the whole box taken
+      var freed = f[0] > box[0] ? [box[0], f[0]] : [f[1], box[1]];
+      var other = (all || []).some(function (o) {
+        if (!onLane(o)) return false;
+        var of = foot(o), oc = (of[0] + of[1]) / 2;
+        return oc > freed[0] && oc < freed[1];
+      });
+      return other ? box : f;
+    });
     // a person is narrow: only the middle of the box can hide a car behind
     var occluders = others.concat(people.map(function (b) { return [b[0] + b[2] * 0.25, b[1], b[2] * 0.5, b[3]]; }));
     // A car seen only up to a pillar most likely goes on behind it: count the
@@ -338,10 +361,7 @@
     var state = new Array(SAMPLES + 1);
     for (var i = 0; i <= SAMPLES; i++) {
       var x = x0 + (x1 - x0) * i / SAMPLES, y = laneY(l, x), h = carH(l, laneLen(l, x, scale), aspect), st = 0;
-      for (var a = 0; a < attached.length && !st; a++) {
-        var c = attached[a];
-        if (x >= c[0] && x <= c[0] + c[2]) st = 1;
-      }
+      for (var a = 0; a < spans.length && !st; a++) if (x >= spans[a][0] && x <= spans[a][1]) st = 1;
       for (var t = 0; t < through.length && !st; t++) if (x >= through[t][0] && x <= through[t][1]) st = 1;
       for (var m = 0; l.o && m < l.o.length && !st; m++) if (x >= l.o[m][0] && x <= l.o[m][1]) st = 2;
       for (var o = 0; o < occluders.length && !st; o++) {
@@ -353,7 +373,9 @@
     }
     var spots = [], hidden = [];
     // a margin on top of the car size: when in doubt, rather one place less
-    var need = l.k === 'p' ? 1.12 : Math.max(0.8, 1.06 - needAbs);
+    // (cars nose to the camera stand about 1.35 of their width apart: the gap
+    // between two neighbours is ~0.35, one empty place between them ~1.7)
+    var need = l.k === 'p' ? 1.12 : 1.15;
     var run = -1;
     for (var j = 0; j <= SAMPLES + 1; j++) {
       var free = j <= SAMPLES && state[j] === 0;
@@ -364,29 +386,50 @@
         // and next to a hidden stretch a car may stick out of it: keep half a car off
         if (run > 0 && state[run - 1] === 2) a0 += laneLen(l, a0, scale) * 0.5;
         if (j <= SAMPLES && state[j] === 2) a1 -= laneLen(l, a1, scale) * 0.5;
-        // a lane running out of the frame: a car may stand there half outside it
-        if (run === 0 && x0 < 0.03) a0 += laneLen(l, a0, scale);
-        if (j > SAMPLES && x1 > 0.97) a1 -= laneLen(l, a1, scale);
+        // A lane running out of the frame: the free stretch goes on behind the
+        // edge. A car standing mostly outside may be missed by the network, so
+        // keep a little off the edge, and off any "maybe a car" touching it.
+        var atL = run === 0 && x0 === 0, atR = j > SAMPLES && x1 === 1;
+        if (atL || atR) {
+          (all || []).forEach(function (o) {
+            if (!onLane(o)) return;
+            if (atL && o[0] < 0.02) a0 = Math.max(a0, o[0] + o[2]);
+            if (atR && o[0] + o[2] > 0.98) a1 = Math.min(a1, o[0]);
+          });
+          if (atL) a0 += laneLen(l, a0, scale) * EDGE_KEEP;
+          if (atR) a1 -= laneLen(l, a1, scale) * EDGE_KEEP;
+        }
+        var nd = atL || atR ? Math.min(need, 1.05) : need;
         // pack whole cars one by one (they get smaller further away), then spread the slack
         var slots = [], x = a0;
         while (true) {
-          var sl = laneLen(l, Math.min(x1, Math.max(x0, x + laneLen(l, Math.min(x1, Math.max(x0, x)), scale) / 2)), scale);
-          if (x + sl * need > a1 + 1e-9) break;
-          slots.push(sl); x += sl * need;
+          var sl = laneLen(l, clampX(x + laneLen(l, clampX(x), scale) / 2), scale);
+          if (x + sl * nd > a1 + 1e-9) break;
+          slots.push(sl); x += sl * nd;
         }
         var gap = slots.length ? (a1 - x) / (slots.length + 1) : 0, pos = a0 + gap;
         slots.forEach(function (sl) {
-          var cx = Math.min(1, Math.max(0, pos + sl * need / 2)), sh = carH(l, sl, aspect), cy = laneY(l, Math.min(x1, Math.max(x0, cx)));
+          var cx = Math.min(1, Math.max(0, pos + sl * nd / 2)), sh = carH(l, sl, aspect), cy = laneY(l, clampX(cx));
           spots.push([cx - sl / 2, cy - sh, sl, sh]);
-          pos += sl * need + gap;
+          pos += sl * nd + gap;
         });
         run = -1;
       }
       if (j <= SAMPLES && state[j] === 2) hidden.push(x0 + (x1 - x0) * j / SAMPLES);
     }
-    // drop places that touch the frame edge or sit on an unsure "maybe a car"
+    // drop places that touch the frame edge or sit on an unsure "maybe a car";
+    // a place found only by narrowing cars standing nose to the camera must
+    // still be at least partly clear of their whole boxes
     spots = spots.filter(function (b) {
       if (b[0] < 0.01 || b[0] + b[2] > 0.99) return false;
+      if (l.k !== 'p') {
+        var clear = 0;
+        for (var k = 0; k <= 20; k++) {
+          var sx = b[0] + b[2] * k / 20;
+          if (!attached.some(function (c) { return sx >= c[0] && sx <= c[0] + c[2]; })) clear++;
+        }
+        if (clear < 9) return false;
+      }
       return !(weak || []).some(function (w) {
         if (w[2] > 0.5 || w[3] > 0.55) return false;
         var ix = Math.max(0, Math.min(b[0] + b[2], w[0] + w[2]) - Math.max(b[0], w[0]));
@@ -522,13 +565,14 @@
       return el;
     });
     running = true;
+    // the progress bar shows what is going on; the status line would repeat it
+    statusEl.textContent = '';
     var total = 0, failed = 0, noLanes = 0, t0 = 0;
     getModel().then(function (model) {
       t0 = Date.now();
       return list.reduce(function (p, c, idx) {
         return p.then(function () {
           var el = cards[idx], badge = el.querySelector('.badge'), camLanes = lanesOf(c.key);
-          statusEl.textContent = 'Ищу машины: камера ' + (idx + 1) + ' из ' + list.length + '…';
           var step = function (d, n) {
             var frac = (idx + d / n) / list.length, el = (Date.now() - t0) / 1000;
             progress('Ищу машины: камера ' + (idx + 1) + ' из ' + list.length, frac, frac > 0.03 ? el / frac - el : null);
@@ -539,7 +583,7 @@
             return detectFrame(model, img, camLanes, step).then(function (det) {
               var aspect = img.naturalWidth / img.naturalHeight;
               lastCars[c.key] = det.cars;
-              var results = camLanes.map(function (l) { return analyzeLane(l, det.cars, det.people, aspect, det.weak); });
+              var results = camLanes.map(function (l) { return analyzeLane(l, det.cars, det.people, aspect, det.weak, det.all); });
               var free = results.reduce(function (s, r) { return s + r.spots.length; }, 0);
               total += free;
               draw(el.querySelector('canvas'), img, det.cars, results, camLanes);
