@@ -71,8 +71,39 @@
     return p[p.length - 1][1];
   }
   function laneLen(l, x, scale) {
+    var p = l.p, L = l.L, v;
+    if (L) {  // a joined lane: a car length at every point
+      v = L[L.length - 1];
+      if (x <= p[0][0]) v = L[0];
+      else for (var i = 1; i < p.length; i++) {
+        if (x <= p[i][0]) { v = L[i - 1] + (L[i] - L[i - 1]) * (x - p[i - 1][0]) / (p[i][0] - p[i - 1][0]); break; }
+      }
+      return v * (scale || 1);
+    }
     var t = (x - laneX0(l)) / (laneX1(l) - laneX0(l));
     return (l.l0 + (l.l1 - l.l0) * Math.min(1, Math.max(0, t))) * (scale || 1);
+  }
+  // The owner may draw one kerb as several pieces (to set the car size along
+  // it). Pieces of the same kind that meet are analysed as one lane, so a free
+  // place across a joint is not cut in two.
+  function joinLanes(list) {
+    var out = [];
+    list.slice().sort(function (a, b) { return laneX0(a) - laneX0(b); }).forEach(function (l) {
+      var pts = l.p, lens = l.L || pts.map(function (pt) { return laneLen(l, pt[0]); });
+      for (var i = 0; i < out.length; i++) {
+        var m = out[i], end = m.p[m.p.length - 1], dx = pts[0][0] - end[0];
+        if (m.k !== l.k || dx < -0.02 || dx > 0.015 || Math.abs(pts[0][1] - end[1]) > 0.015) continue;
+        pts.forEach(function (pt, j) {
+          var last = m.p[m.p.length - 1];
+          if (pt[0] <= last[0] + 0.002) { m.L[m.L.length - 1] = Math.min(m.L[m.L.length - 1], lens[j]); return; }
+          m.p.push(pt); m.L.push(lens[j]);
+        });
+        if (l.o) m.o = (m.o || []).concat(l.o);
+        return;
+      }
+      out.push({ c: l.c, k: l.k, p: pts.slice(), L: lens.slice(), o: l.o ? l.o.slice() : undefined });
+    });
+    return out;
   }
   // visible height of a car standing on the lane, from its length along the lane
   function carH(l, len, aspect) { return l.k === 'p' ? len * aspect / 2.3 : len * aspect * 0.8; }
@@ -475,6 +506,7 @@
   // ---------- analysis ----------
   var running = false, timer = null, lastCars = {};
   function lanesOf(key, list) { return (list || lanes).filter(function (l) { return l.c === key; }); }
+  function analysisLanes(key) { return joinLanes(lanesOf(key)); }
 
   function ago(sec) {
     if (sec < 60) return 'только что';
@@ -572,7 +604,7 @@
       t0 = Date.now();
       return list.reduce(function (p, c, idx) {
         return p.then(function () {
-          var el = cards[idx], badge = el.querySelector('.badge'), camLanes = lanesOf(c.key);
+          var el = cards[idx], badge = el.querySelector('.badge'), camLanes = analysisLanes(c.key);
           var step = function (d, n) {
             var frac = (idx + d / n) / list.length, el = (Date.now() - t0) / 1000;
             progress('Ищу машины: камера ' + (idx + 1) + ' из ' + list.length, frac, frac > 0.03 ? el / frac - el : null);
