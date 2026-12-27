@@ -63,6 +63,7 @@ func main() {
 	bg, stopBg := context.WithCancel(context.Background())
 	trafficDone := make(chan struct{})
 	go func() { app.traffic.Run(bg); close(trafficDone) }()
+	go keepAwake(bg)
 	go func() {
 		slog.Info("listening", "port", cfg.Port, "redis", cfg.RedisURL != "")
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
