@@ -18,7 +18,7 @@
   var PERSON = 0, VEHICLES = { 2: 1, 5: 1, 7: 1 };
   var MIN_SCORE = 0.35, LANE_SCORE = 0.25, WEAK_SCORE = 0.1, NEAR_H = 0.03, SAMPLES = 300;
   // a lane drawn up to this close to the frame edge is taken as going on to it
-  var EDGE_SNAP = 0.06, EDGE_KEEP = 0.03, TIGHT = 0.97, TIGHT_EDGE = 0.75;
+  var EDGE_SNAP = 0.06, EDGE_KEEP = 0.03, TIGHT = 0.85, TIGHT_EDGE = 0.75, HIDE_COVER = 0.55, BLOCK_H = 0.45;
   var ORT_DIR = '/static/vendor/ort-1.31.1/', MODEL_URL = '/static/models/yolox-tiny/yolox_tiny.onnx', NET = 416;
   var ADMIN = !!boot.admin;
 
@@ -501,7 +501,8 @@
       for (var o = 0; o < occluders.length && !st; o++) {
         var b = occluders[o];
         // closer to the camera (lower bottom edge) and covering the car body here
-        if (x >= b[0] && x <= b[0] + b[2] && b[1] + b[3] > y + 0.01 && b[1] < y - h * 0.3) st = 2;
+        // (a car here would still show its upper part above a lower one in front)
+        if (x >= b[0] && x <= b[0] + b[2] && b[1] + b[3] > y + 0.01 && b[1] < y - h * HIDE_COVER) st = 2;
       }
       state[i] = st;
     }
@@ -516,10 +517,10 @@
       if (free && run < 0) run = j;
       if (!free && run >= 0) {
         var a0 = x0 + (x1 - x0) * run / SAMPLES, a1 = x0 + (x1 - x0) * (j - 1) / SAMPLES;
-        // only what is seen counts: a place cut by the frame edge is not free,
-        // and next to a hidden stretch a car may stick out of it: keep half a car off
-        if (run > 0 && state[run - 1] === 2) a0 += laneLen(l, a0, scale) * 0.5;
-        if (j <= SAMPLES && state[j] === 2) a1 -= laneLen(l, a1, scale) * 0.5;
+        // only what is seen counts. Next to a hidden stretch (a pillar, a car in
+        // front) a car may stand partly behind it: places there are only
+        // "probably free", like at the frame edge.
+        var hidL = run > 0 && state[run - 1] === 2, hidR = j <= SAMPLES && state[j] === 2;
         // A lane running out of the frame: the free stretch goes on behind the
         // edge. A car standing mostly outside may be missed by the network, so
         // keep a little off the edge, and off any "maybe a car" touching it.
@@ -535,7 +536,7 @@
         }
         // the kerb goes on behind the edge: there is room to park even if a
         // twentieth of the car would stand outside the picture
-        var nd = atL || atR ? 0.95 : need;
+        var nd = atL || atR ? 0.95 : need, nearHidden = hidL || hidR;
         // pack whole cars one by one (they get smaller further away), then spread the slack
         var slots = [], x = a0;
         while (true) {
@@ -550,10 +551,10 @@
           // the owner's car size is the floor here: on a wide-angle camera the
           // cars seen nearby can make the calibrated size too small
           var mo = atL || atR ? ml : Math.max(ml, laneLen(l, clampX((a0 + a1) / 2)));
-          if (a1 - a0 >= mo * (atL || atR ? TIGHT_EDGE : TIGHT)) { slots.push(Math.min(ml, a1 - a0)); nd = (a1 - a0) / slots[0]; x = a1; tight = true; }
+          if (a1 - a0 >= mo * (atL || atR || nearHidden ? TIGHT_EDGE : TIGHT)) { slots.push(Math.min(ml, a1 - a0)); nd = (a1 - a0) / slots[0]; x = a1; tight = true; }
         }
         var gap = slots.length ? (a1 - x) / (slots.length + 1) : 0, pos = a0 + gap;
-        slots.forEach(function (sl) {
+        slots.forEach(function (sl, si) {
           var cx = Math.min(1, Math.max(0, pos + sl * nd / 2)), sh = carH(l, sl, aspect), cy = laneY(l, clampX(cx));
           var sx0 = cx - sl / 2, sx1 = cx + sl / 2;
           if (atL || atR) { sx0 = Math.max(0.005, sx0); sx1 = Math.min(0.995, sx1); }
@@ -561,7 +562,8 @@
           if (atL || atR) spot.edge = true;
           // yellow: tight, cut by the frame edge, or on a stretch the owner
           // marked as one where a car may get in the way of others
-          if (tight || atL || atR || l.y) spot.maybe = true;
+          var byHidden = (hidL && si === 0) || (hidR && si === slots.length - 1);
+          if (tight || atL || atR || byHidden || l.y) spot.maybe = true;
           spots.push(spot);
           pos += sl * nd + gap;
         });
@@ -807,6 +809,10 @@
               }
               var camLanes = analysisLanes(c.key), badge = el.querySelector('.badge');
               var results = camLanes.map(function (l) { return analyzeLane(l, det.cars, det.people, aspect, det.weak, det.all); });
+              // someone right in front of the camera (at the intercom) covers the view
+              var blocked = det.people.some(function (b) { return b[3] > BLOCK_H; });
+              if (blocked) results.forEach(function (r) { r.spots = []; });
+              el.querySelector('.pk-sub').textContent = blocked ? 'Камеру загородил человек — свободные места не считаю. Проверьте чуть позже.' : '';
               var free = 0, maybe = 0;
               results.forEach(function (r) { r.spots.forEach(function (b) { if (b.maybe) maybe++; else free++; }); });
               total += free;
