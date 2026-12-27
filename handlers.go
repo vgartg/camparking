@@ -216,9 +216,9 @@ func (a *App) routes() http.Handler {
 	mux.Handle("POST /api/admin/residents/{id}/{action}", a.admin(a.apiAdminAction))
 	mux.Handle("POST /api/admin/restore", a.admin(a.apiAdminRestore))
 	mux.Handle("GET /api/admin/reports", a.admin(a.apiAdminReports))
-	// camera archive: owner only until it has been tried out
-	mux.Handle("GET /api/archive/{camera}", a.admin(a.apiArchive))
-	mux.Handle("GET /api/archive/{camera}/events", a.admin(a.apiArchiveEvents))
+	// camera archive: residents see only their own cameras (checked inside)
+	mux.Handle("GET /api/archive/{camera}", a.auth(a.apiArchive))
+	mux.Handle("GET /api/archive/{camera}/events", a.auth(a.apiArchiveEvents))
 	mux.Handle("POST /api/admin/restore-file", a.admin(a.apiAdminRestoreFile))
 	mux.Handle("POST /api/admin/migrate-ticket", a.admin(a.apiAdminMigrateTicket))
 	mux.Handle("GET /api/admin/notices", a.admin(a.apiAdminNotices))

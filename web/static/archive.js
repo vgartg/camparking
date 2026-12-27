@@ -7,7 +7,7 @@
   var $ = function (s) { return box.querySelector(s); };
   var video = $('.ar-video'), msg = $('.ar-msg'), timeEl = $('.ar-time'), daySel = $('.ar-day');
   var tl = $('.ar-tl'), tlc = tl.getContext('2d'), evList = $('.ar-events'), playBtn = $('.js-ar-play');
-  var soundBtn = $('.js-ar-sound'), zoomEl = $('.ar-zoom');
+  var soundBtn = $('.js-ar-sound'), zoomEl = $('.ar-zoom'), atInput = $('.ar-at');
   var DAYS = 14, SPANS = [1800, 7200, 6 * 3600, 24 * 3600], spanIdx = 1;
   var cam = '', player = null, ts0 = 0, base = null, pos = 0, events = [], dayStart = 0;
   var dragging = false, follow = true, seekTimer = null, raf = 0, paused = false;
@@ -50,6 +50,15 @@
     player = mpegts.createPlayer({ type: 'flv', isLive: true, url: url },
       { enableWorker: false, liveBufferLatencyChasing: false, lazyLoad: false, stashInitialSize: 128 * 1024 });
     var mine = player;
+    // residents' sessions are time-limited: the stream simply ends
+    player.on(mpegts.Events.LOADING_COMPLETE, function () {
+      if (player !== mine) return;
+      setTimeout(function () {
+        if (player !== mine) return;
+        stop(); paused = true; setPlayIcon();
+        show('Сеанс просмотра закончился. Нажмите ▶, чтобы смотреть дальше.');
+      }, 1500);
+    });
     player.on(mpegts.Events.MEDIA_INFO, function (mi) { if (soundBtn && mi && mi.hasAudio) soundBtn.hidden = false; });
     player.on(mpegts.Events.ERROR, function () {
       if (player !== mine) return;
@@ -75,6 +84,7 @@
     raf = requestAnimationFrame(tick);
     if (player && base !== null && !dragging) pos = ts0 + (video.currentTime - base);
     timeEl.textContent = hms(pos);
+    if (document.activeElement !== atInput && !atInput.matches(':focus-within')) atInput.value = hms(pos);
     draw();
   }
 
@@ -171,6 +181,14 @@
     video.muted = !video.muted;
     soundBtn.classList.toggle('on', !video.muted);
     soundBtn.querySelector('use').setAttribute('href', video.muted ? '#i-mute' : '#i-sound');
+  });
+  // exact time: the chosen day + the typed time (Moscow)
+  atInput.addEventListener('change', function () {
+    var v = atInput.value.split(':');
+    if (v.length < 2) return;
+    var t = +daySel.value + (+v[0]) * 3600 + (+v[1]) * 60 + (+(v[2] || 0));
+    if (t > now() - 5) { show('Это время ещё не наступило'); return; }
+    play(t); loadEventsFor(t);
   });
   daySel.addEventListener('change', function () {
     var d = +daySel.value, tod = (pos + 3 * 3600) % 86400;

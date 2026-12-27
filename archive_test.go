@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// The archive is the owner's only: without a session, or with a resident's,
-// the endpoints answer nothing.
-func TestArchiveOwnerOnly(t *testing.T) {
+// Without a session the archive answers nothing; a resident never gets a
+// camera that is not theirs.
+func TestArchiveClosed(t *testing.T) {
 	app, err := newApp(Config{Username: "owner", Password: "correct-horse-battery", SessionSecret: strings.Repeat("s", 40), InsecureDev: true})
 	if err != nil {
 		t.Fatal(err)

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Camera archive (owner only for now). Dom.ru keeps 14 days for intercom
+// Camera archive. Dom.ru keeps 14 days for intercom
 // cameras and 7 for the rest; the archive is the same video endpoint with TS.
 
 const (
@@ -110,6 +110,25 @@ func (a *App) apiArchive(w http.ResponseWriter, r *http.Request) {
 	}
 	pr := principalFrom(r)
 	ctx := r.Context()
+	if !pr.Admin {
+		// residents: only their own cameras, and the same session limits as live video
+		if !a.owns(ctx, pr, 0, 0, cam) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		limit, release, gerr := a.gate.Acquire(pr.ID)
+		if gerr != nil {
+			ge := gerr.(*gateError)
+			secs := int(ge.retryAfter.Seconds()) + 1
+			w.Header().Set("Retry-After", strconv.Itoa(secs))
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": ge.msg, "retry_after": secs})
+			return
+		}
+		defer release()
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
 	body, err := a.domruFor(pr).OpenArchive(ctx, cam, ts)
 	if err != nil {
 		var re *archiveRangeError
@@ -151,9 +170,14 @@ func (a *App) apiArchiveEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
+	pr := principalFrom(r)
+	if !pr.Admin && !a.owns(r.Context(), pr, 0, 0, cam) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	evs, err := a.domruFor(principalFrom(r)).ArchiveEvents(ctx, cam, from, to)
+	evs, err := a.domruFor(pr).ArchiveEvents(ctx, cam, from, to)
 	if err != nil && len(evs) == 0 {
 		slog.Warn("archive events", "err", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Дом.ру не отдал события"})
