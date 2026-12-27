@@ -38,8 +38,9 @@
       <input class="rename" value="{{.Name}}" maxlength="40" aria-label="Название камеры" hidden>
       {{if .Address}}<p>{{.Address}}</p>{{end}}
     </div>
-    <div class="actions">
+    <div class="actions{{if and $.Admin .CameraID}} has-ar{{end}}">
       {{if .CameraID}}<button class="btn js-live"><svg><use href="#i-play"/></svg><span>Видео</span></button>{{end}}
+      {{if and $.Admin .CameraID}}<button class="btn js-archive" title="Запись за прошлые дни"><svg><use href="#i-history"/></svg><span>Архив</span></button>{{end}}
       {{if .AllowOpen}}<button class="btn open js-open"><span class="fill"></span><span class="label"><svg><use href="#i-door"/></svg><span class="text">Открыть дверь</span></span></button>{{end}}
     </div>
   </article>
@@ -54,4 +55,32 @@
 <script src="{{asset "vendor/mpegts.min.js"}}"></script>
 <script src="{{asset "vendor/Sortable.min.js"}}"></script>
 <script src="{{asset "app.js"}}"></script>
+{{if .Admin}}
+<div id="ar" class="modal ar" hidden>
+  <div class="modal-box ar-box" role="dialog" aria-label="Архив камеры">
+    <div class="modal-head"><h2>Архив · <span class="ar-title"></span></h2><button type="button" class="icon js-ar-close" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></div>
+    <div class="ar-screen">
+      <video class="ar-video" playsinline muted></video>
+      <div class="ar-msg" hidden></div>
+      <button type="button" class="sound js-ar-sound" hidden aria-label="Звук"><svg><use href="#i-mute"/></svg></button>
+    </div>
+    <div class="ar-bar">
+      <select class="ar-day" aria-label="День"></select>
+      <b class="ar-time">--:--:--</b>
+      <div class="ar-zoom"><button type="button" class="icon" data-z="out" aria-label="Шире">−</button><span>2 часа</span><button type="button" class="icon" data-z="in" aria-label="Подробнее">+</button></div>
+    </div>
+    <canvas class="ar-tl" aria-label="Лента времени: потяните влево или вправо"></canvas>
+    <div class="ar-ctrl">
+      <button type="button" class="btn small flat js-ar-jump" data-s="-300">−5 мин</button>
+      <button type="button" class="btn small flat js-ar-jump" data-s="-30">−30 с</button>
+      <button type="button" class="btn ar-play js-ar-play" aria-label="Пауза"><svg><use href="#i-pause"/></svg></button>
+      <button type="button" class="btn small flat js-ar-jump" data-s="30">+30 с</button>
+      <button type="button" class="btn small flat js-ar-jump" data-s="300">+5 мин</button>
+    </div>
+    <p class="muted ar-hint">Потяните ленту времени или нажмите на событие. Время московское. Запись хранится 7 дней, у камер домофона — 14.</p>
+    <div class="ar-events"></div>
+  </div>
+</div>
+<script src="{{asset "archive.js"}}"></script>
+{{end}}
 {{end}}

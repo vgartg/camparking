@@ -444,7 +444,10 @@
         var tight = false;
         if (!slots.length) {
           var ml = laneLen(l, clampX((a0 + a1) / 2), scale);
-          if (a1 - a0 >= ml * (atL || atR ? TIGHT_EDGE : TIGHT)) { slots.push(Math.min(ml, a1 - a0)); nd = (a1 - a0) / slots[0]; x = a1; tight = true; }
+          // the owner's car size is the floor here: on a wide-angle camera the
+          // cars seen nearby can make the calibrated size too small
+          var mo = atL || atR ? ml : Math.max(ml, laneLen(l, clampX((a0 + a1) / 2)));
+          if (a1 - a0 >= mo * (atL || atR ? TIGHT_EDGE : TIGHT)) { slots.push(Math.min(ml, a1 - a0)); nd = (a1 - a0) / slots[0]; x = a1; tight = true; }
         }
         var gap = slots.length ? (a1 - x) / (slots.length + 1) : 0, pos = a0 + gap;
         slots.forEach(function (sl) {
@@ -744,6 +747,7 @@
     repCanvas.width = Math.round(W * s); repCanvas.height = Math.round(H * s);
     $('pk-report-title').textContent = card.querySelector('h2').textContent;
     $('pk-report-text').value = '';
+    rep.querySelectorAll('#pk-reasons .chip').forEach(function (c) { c.classList.remove('on'); });
     rep.querySelectorAll('input[name=kind]').forEach(function (r, i) { r.checked = i === 0; });
     $('pk-report-err').textContent = '';
     drawReport();
@@ -952,4 +956,14 @@
   }
 
   showLast();
+  // quick reasons: one tap adds or removes a ready phrase in the comment
+  var reasons = $('pk-reasons');
+  if (reasons) reasons.addEventListener('click', function (e) {
+    var c = e.target.closest('.chip'); if (!c) return;
+    var ta = $('pk-report-text'), parts = ta.value.split(/\.\s*/).map(function (x) { return x.trim(); }).filter(Boolean);
+    var k = parts.indexOf(c.textContent);
+    if (k >= 0) parts.splice(k, 1); else parts.push(c.textContent);
+    ta.value = parts.length ? parts.join('. ') + '.' : '';
+    c.classList.toggle('on', k < 0);
+  });
 })();

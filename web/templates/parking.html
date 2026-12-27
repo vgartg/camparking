@@ -57,11 +57,20 @@
     <div id="pk-report-count" class="muted pk-report-count"></div>
     <p class="muted">2. Что не так?</p>
     <div class="pk-kinds">
-      <label><input type="radio" name="kind" value="taken" checked> Отмечено свободным, а там занято или машина не встанет</label>
+      <label><input type="radio" name="kind" value="taken" checked> Отмечено зелёным или жёлтым, а там занято или машина не встанет</label>
       <label><input type="radio" name="kind" value="missed"> Здесь свободно, а сайт место не нашёл</label>
       <label><input type="radio" name="kind" value="other"> Другое</label>
     </div>
-    <label class="pk-comment"><span class="muted">3. Комментарий, если хотите (необязательно)</span><textarea id="pk-report-text" maxlength="500" rows="3" placeholder="Например: тут проезд, здесь не паркуются"></textarea></label>
+    <p class="muted">3. Уточните одним нажатием или напишите своими словами (необязательно)</p>
+    <div class="pk-reasons" id="pk-reasons">
+      <button type="button" class="chip">Машина сюда не влезет</button>
+      <button type="button" class="chip">Тут стоит машина</button>
+      <button type="button" class="chip">Здесь не паркуются</button>
+      <button type="button" class="chip">Помешает проезду или выезду</button>
+      <button type="button" class="chip">Должно быть жёлтым</button>
+      <button type="button" class="chip">Должно быть зелёным</button>
+    </div>
+    <label class="pk-comment"><span class="muted">Комментарий</span><textarea id="pk-report-text" maxlength="500" rows="3" placeholder="Например: тут проезд, здесь не паркуются"></textarea></label>
     <div id="pk-report-err" class="pk-report-err"></div>
     <div class="modal-actions"><button type="button" class="btn small flat js-report-close">Отмена</button><button type="button" class="btn small red" id="pk-report-send">Отправить</button></div>
   </div>

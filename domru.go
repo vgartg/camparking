@@ -536,6 +536,12 @@ func (d *Domru) openStreamOnce(ctx context.Context, cameraID int, light bool) (i
 	if light {
 		q.Set("LightStream", "1")
 	}
+	return d.openVideo(ctx, cameraID, q)
+}
+
+// openVideo asks Dom.ru for a stream link (live, or the archive when q has TS)
+// and opens it; the answer is an endless FLV stream.
+func (d *Domru) openVideo(ctx context.Context, cameraID int, q url.Values) (io.ReadCloser, error) {
 	var v struct {
 		Data struct {
 			URL   string `json:"URL"`

@@ -1,0 +1,166 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+)
+
+// Camera archive (owner only for now). Dom.ru keeps 14 days for intercom
+// cameras and 7 for the rest; the archive is the same video endpoint with TS.
+
+const (
+	archiveTZ   = 3 * 3600 // the house is on Moscow time
+	archiveDays = 14
+)
+
+// ErrArchiveRange: Dom.ru has no record for that moment (too old, or not yet).
+type archiveRangeError struct{ msg string }
+
+func (e *archiveRangeError) Error() string { return e.msg }
+
+// OpenArchive opens the recording of a camera from the unix time ts.
+func (d *Domru) OpenArchive(ctx context.Context, cameraID int, ts int64) (io.ReadCloser, error) {
+	q := url.Values{
+		"TS": {strconv.FormatInt(ts, 10)}, "TZ": {strconv.Itoa(archiveTZ)},
+		"LightStream": {"0"}, "Format": {"H264"}, "Speed": {"-1.0"},
+	}
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		body, err := d.openVideo(ctx, cameraID, q)
+		if err == nil {
+			return body, nil
+		}
+		var ue *UpstreamError
+		if errors.As(err, &ue) {
+			var fe struct {
+				Code string `json:"errorCode"`
+				Msg  string `json:"errorMessage"`
+			}
+			if json.Unmarshal([]byte(ue.Body), &fe) == nil && fe.Code == "11005" {
+				return nil, &archiveRangeError{msg: fe.Msg}
+			}
+		}
+		if errors.Is(err, ErrNotLoggedIn) || ctx.Err() != nil {
+			return nil, err
+		}
+		lastErr = err
+		time.Sleep(time.Duration(attempt+1) * 700 * time.Millisecond)
+	}
+	return nil, lastErr
+}
+
+type ArchiveEvent struct {
+	T int64 `json:"t"` // unix start
+	D int64 `json:"d"` // seconds
+}
+
+// ArchiveEvents lists motion events of a camera between from and to (unix).
+func (d *Domru) ArchiveEvents(ctx context.Context, cameraID int, from, to int64) ([]ArchiveEvent, error) {
+	var out []ArchiveEvent
+	upper := to
+	for page := 0; page < 5 && upper > from; page++ {
+		q := url.Values{
+			"LowerDate":   {time.Unix(from, 0).UTC().Format("2006-01-02T15:04:05Z")},
+			"UpperDate":   {time.Unix(upper, 0).UTC().Format("2006-01-02T15:04:05Z")},
+			"Count":       {"100"},
+			"orderByTime": {"DESC"},
+		}
+		var v struct {
+			Data []struct {
+				Time     int64 `json:"Time"`
+				Duration int64 `json:"Duration"`
+				Goto     int   `json:"IsGotoEnabled"`
+			} `json:"data"`
+		}
+		if err := d.getJSON(ctx, fmt.Sprintf("/rest/v2/forpost/cameras/%d/events?%s", cameraID, q.Encode()), &v); err != nil {
+			return out, err
+		}
+		oldest := upper
+		for _, e := range v.Data {
+			if e.Time < oldest {
+				oldest = e.Time
+			}
+			if e.Goto == 1 && e.Time >= from && e.Time <= to {
+				out = append(out, ArchiveEvent{T: e.Time, D: e.Duration})
+			}
+		}
+		if len(v.Data) < 100 || oldest >= upper {
+			break
+		}
+		upper = oldest - 1
+	}
+	return out, nil
+}
+
+func (a *App) apiArchive(w http.ResponseWriter, r *http.Request) {
+	cam, err := strconv.Atoi(r.PathValue("camera"))
+	ts, terr := strconv.ParseInt(r.URL.Query().Get("ts"), 10, 64)
+	now := time.Now().Unix()
+	if err != nil || cam <= 0 || terr != nil || ts > now || ts < now-archiveDays*86400-3600 {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	pr := principalFrom(r)
+	ctx := r.Context()
+	body, err := a.domruFor(pr).OpenArchive(ctx, cam, ts)
+	if err != nil {
+		var re *archiveRangeError
+		if errors.As(err, &re) {
+			writeJSON(w, http.StatusRequestedRangeNotSatisfiable, map[string]string{"error": re.msg})
+			return
+		}
+		slog.Warn("archive", "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Дом.ру не отдал запись"})
+		return
+	}
+	defer body.Close()
+	go func() { <-ctx.Done(); body.Close() }()
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+	w.Header().Set("Content-Type", "video/x-flv")
+	w.Header().Set("Cache-Control", "no-store")
+	buf := make([]byte, 32*1024)
+	for {
+		n, rerr := body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			a.countTraffic(pr, true, n)
+			_ = rc.Flush()
+		}
+		if rerr != nil {
+			return
+		}
+	}
+}
+
+func (a *App) apiArchiveEvents(w http.ResponseWriter, r *http.Request) {
+	cam, err := strconv.Atoi(r.PathValue("camera"))
+	from, ferr := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
+	to, terr := strconv.ParseInt(r.URL.Query().Get("to"), 10, 64)
+	if err != nil || cam <= 0 || ferr != nil || terr != nil || to <= from || to-from > 2*86400 {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	evs, err := a.domruFor(principalFrom(r)).ArchiveEvents(ctx, cam, from, to)
+	if err != nil && len(evs) == 0 {
+		slog.Warn("archive events", "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Дом.ру не отдал события"})
+		return
+	}
+	if evs == nil {
+		evs = []ArchiveEvent{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": evs, "tz": archiveTZ})
+}
