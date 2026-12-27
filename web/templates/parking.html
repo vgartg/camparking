@@ -14,22 +14,22 @@
       <div class="pk-warn">Если место загорожено или мешает погода, возможны неточности. Заметили ошибку — нажмите «Здесь ошибка» под камерой.</div>
       <div class="pk-buttons">
         <button class="btn red small js-refresh"><svg><use href="#i-refresh"/></svg><span>Обновить</span></button>
-        {{if .Admin}}<button class="btn small js-setup"><svg><use href="#i-sliders"/></svg><span>Разметка</span></button>{{end}}
+        <button class="btn small js-setup"><svg><use href="#i-sliders"/></svg><span>Разметка</span></button>
       </div>
     </div>
     <div class="pk-legend"><i class="lg-free"></i>свободное место <i class="lg-maybe"></i>вероятно свободное <i class="lg-car"></i>машина <i class="lg-lane"></i>полоса парковки</div>
   </div>
 </section>
 
-{{if .Admin}}
 <section id="pk-settings" class="pk-editor" hidden>
   <div>
     <h2>Разметка парковки</h2>
-    <p class="muted">Полоса — это линия вдоль колёс стоящих машин: вдоль бордюра или ряда. Сайт смотрит только на полосы и меряет, сколько машин влезет в свободные промежутки. Всё, что вне полос (дальние и платные парковки), он игнорирует.</p>
+    <p class="muted">Полоса — это линия вдоль колёс стоящих машин: вдоль бордюра или ряда. Сайт смотрит только на полосы и меряет, сколько машин влезет в свободные промежутки. Всё, что вне полос (дальние и платные парковки), он игнорирует. Разметку уличных камер сайт строит сам; если поправить её вручную, она станет общей для всех, у кого есть эта камера, и автоматически больше меняться не будет.</p>
   </div>
   <div class="pk-editor-row">
     <label class="select"><select id="pk-cam"></select></label>
     <label class="pk-check"><input type="checkbox" id="pk-cam-on"> показывать на вкладке</label>
+    <button class="btn small flat js-auto" title="Забыть разметку этой камеры: при следующей проверке сайт сам решит, видна ли на ней парковка, и разметит её">Разметить автоматически</button>
   </div>
   <div class="pk-canvas-wrap"><canvas id="pk-draw"></canvas><div id="pk-hint" class="pk-draw-hint">Загружаю кадр…</div></div>
   <div class="pk-editor-row">
@@ -45,7 +45,6 @@
     <button class="btn small red js-save">Сохранить</button>
   </div>
 </section>
-{{end}}
 
 <section id="pk-grid" class="pk-grid"></section>
 

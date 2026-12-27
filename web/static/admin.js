@@ -89,17 +89,6 @@
     else $('bk-last').textContent = 'Копий ещё не было. Первая появится в течение 6 часов';
     residents = st.residents; nowTs = st.now; renderResidents();
 
-    var cb = $('adm-cams'); cb.innerHTML = '';
-    (st.cameras || []).forEach(function (c) {
-      var tr = document.createElement('tr');
-      cell(tr, c.name);
-      ['e1', 'e2'].forEach(function (k) {
-        var td = cell(tr, ''), box = document.createElement('input');
-        box.type = 'checkbox'; box.checked = c[k]; box.dataset.cam = c.id; box.dataset.ent = k;
-        td.appendChild(box);
-      });
-      cb.appendChild(tr);
-    });
   }
 
   function load() {
@@ -161,11 +150,6 @@
     }).catch(function (e) { toast(e.message, true); });
   });
 
-  document.querySelector('.js-save-ent').addEventListener('click', function () {
-    var body = { e1: [], e2: [] };
-    document.querySelectorAll('#adm-cams input:checked').forEach(function (b) { body[b.dataset.ent].push(+b.dataset.cam); });
-    post('/api/admin/entrances', body).then(function () { toast('Сохранено'); }).catch(function (e) { toast(e.message, true); });
-  });
 
   // The free Key Value can forget the list on restart: hand back the signed copy kept here.
   var saved = null;

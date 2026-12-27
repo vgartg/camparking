@@ -117,8 +117,8 @@ func (a *App) statusRows(ctx context.Context) []statusRow {
 	rows = append(rows, dr)
 
 	pk := statusRow{Name: "Парковка", Level: "ok", State: "Работает"}
-	if last := a.parking.state(ctx, false).Last; last != nil {
-		pk.Note = "Последняя проверка " + ago(time.Unix(last.At, 0), now)
+	if last := a.parking.LastAt(ctx); last != 0 {
+		pk.Note = "Последняя проверка " + ago(time.Unix(last, 0), now)
 	} else {
 		pk.Note = "Проверок ещё не было"
 	}

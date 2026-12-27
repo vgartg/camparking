@@ -12,15 +12,13 @@
       <a class="btn red wide" href="/">К камерам</a>
     {{else if eq .Step "profile"}}
       <h1>Регистрация</h1>
-      <p>Дом.ру подтвердил вход. Осталось представиться соседям и владельцу сайта.</p>
+      <p>Дом.ру подтвердил вход. Осталось представиться.</p>
       {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
       <form method="post" action="/join/profile" class="form">
         <label class="field plain"><span>Имя</span>
           <input name="name" value="{{.Name}}" maxlength="40" minlength="2" placeholder="Иван" autocomplete="given-name" pattern="[А-Яа-яЁё]+([ \-][А-Яа-яЁё]+)*" data-msg="Имя русскими буквами, от 2 до 40 символов" required autofocus></label>
-        <fieldset class="seg"><legend>Подъезд</legend>
-          <label><input type="radio" name="entrance" value="1" {{if eq .Entrance "1"}}checked{{end}} data-msg="Выберите подъезд" required><span>1</span></label>
-          <label><input type="radio" name="entrance" value="2" {{if eq .Entrance "2"}}checked{{end}}><span>2</span></label>
-        </fieldset>
+        <label class="field plain"><span>Подъезд</span>
+          <input name="entrance" value="{{.Entrance}}" type="number" min="1" max="40" step="1" inputmode="numeric" placeholder="1" data-msg="Подъезд — число от 1 до 40" required></label>
         <label class="field plain"><span>Квартира</span>
           <input name="apt" value="{{.Apt}}" type="number" min="1" max="2000" step="1" inputmode="numeric" placeholder="57" data-msg="Номер квартиры — целое число больше нуля" required></label>
         <label class="check"><input type="checkbox" name="consent" value="yes" data-msg="Без согласия на обработку данных аккаунт создать нельзя" required>

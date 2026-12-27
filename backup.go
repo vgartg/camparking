@@ -56,6 +56,8 @@ type backupData struct {
 	Users     usersBlob                  `json:"users"`
 	Prefs     Prefs                      `json:"prefs"`
 	Residents map[string]json.RawMessage `json:"resident_prefs,omitempty"`
+	// parking markup of every camera
+	Markup map[int]CamMarkup `json:"parking_markup,omitempty"`
 }
 
 func backupPubKey() string {
@@ -86,6 +88,7 @@ func (a *App) collectBackup(ctx context.Context) backupData {
 			d.Residents[r.ID] = b
 		}
 	}
+	d.Markup = a.parking.allMarkup(ctx)
 	return d
 }
 
@@ -135,7 +138,15 @@ func (a *App) restoreBackup(ctx context.Context, d backupData) (added int, prefs
 			a.setResidentPrefs(ctx, id, p)
 		}
 	}
-	slog.Info("backup restored", "residents_added", added, "prefs", prefs)
+	marks := 0
+	for id, m := range d.Markup {
+		if _, ok := a.parking.Markup(ctx, id); ok || id <= 0 || validLanes(m.Lanes) != nil {
+			continue
+		}
+		a.parking.SetMarkup(ctx, id, m)
+		marks++
+	}
+	slog.Info("backup restored", "residents_added", added, "prefs", prefs, "markup", marks)
 	return added, prefs, nil
 }
 

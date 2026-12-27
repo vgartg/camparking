@@ -158,8 +158,8 @@ func parseProfile(name, entrance, apt string) (Profile, error) {
 		return Profile{}, errors.New("Имя: от 2 до 40 русских букв, можно пробел или дефис")
 	}
 	e, err := strconv.Atoi(entrance)
-	if err != nil || (e != 1 && e != 2) {
-		return Profile{}, errors.New("Выберите подъезд: 1 или 2")
+	if err != nil || e < 1 || e > 40 {
+		return Profile{}, errors.New("Подъезд — число от 1 до 40")
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(apt))
 	if err != nil || n < 1 || n > 2000 {

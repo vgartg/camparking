@@ -12,10 +12,7 @@
       <h2>Профиль</h2>
       {{if .ProfileError}}<div class="error">{{.ProfileError}}</div>{{end}}
       <label class="field plain"><span>Имя</span><input name="name" value="{{.Me.Name}}" maxlength="40" required></label>
-      <fieldset class="seg"><legend>Подъезд</legend>
-        <label><input type="radio" name="entrance" value="1" {{if eq .Me.Entrance 1}}checked{{end}}><span>1</span></label>
-        <label><input type="radio" name="entrance" value="2" {{if eq .Me.Entrance 2}}checked{{end}}><span>2</span></label>
-      </fieldset>
+      <label class="field plain"><span>Подъезд</span><input name="entrance" type="number" min="1" max="40" step="1" inputmode="numeric" value="{{.Me.Entrance}}" required></label>
       <label class="field plain"><span>Квартира</span><input name="apt" type="number" min="1" max="2000" value="{{.Me.Apt}}" required></label>
       <button class="btn red">Сохранить</button>
     </form>

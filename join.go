@@ -317,7 +317,7 @@ func (a *App) joinDone(w http.ResponseWriter, r *http.Request, tok string, creds
 		a.joinFinish(w, r, ctx, creds, demoPlace, login, true)
 		return
 	}
-	doors, cams, err := a.domru.with(memStore(a.store.crypt, creds)).Devices(ctx)
+	doors, _, err := a.domru.with(memStore(a.store.crypt, creds)).Devices(ctx)
 	if err != nil {
 		a.joinFail(w, "start", friendly(err, "Не удалось получить устройства из Дом.ру"), nil)
 		return
@@ -330,16 +330,6 @@ func (a *App) joinDone(w http.ResponseWriter, r *http.Request, tok string, creds
 	}
 	if place == 0 {
 		a.joinFail(w, "start", errors.New("В этом договоре нет домофона"), nil)
-		return
-	}
-	ok, err := a.sameBuilding(ctx, doors, cams)
-	if err != nil {
-		a.joinFail(w, "start", err, nil)
-		return
-	}
-	if !ok {
-		slog.Warn("join from another building refused", "ip", clientIP(r))
-		a.joinFail(w, "start", errors.New("Этот сайт только для жителей одного дома, а ваш договор относится к другому адресу"), nil)
 		return
 	}
 	a.joinFinish(w, r, ctx, creds, place, login, false)

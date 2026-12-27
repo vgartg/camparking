@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -129,21 +128,14 @@ func (a *App) setResidentPrefs(ctx context.Context, id string, p Prefs) {
 	}
 }
 
-// defaultPrefs: the owner's order and camera names, with the cameras of the
-// other entrance hidden (the owner chooses them on the residents page).
+// defaultPrefs: the owner's order and camera names (they only touch cameras the
+// resident shares with the owner). Nothing is hidden: each user hides what they want.
 func defaultPrefs(owner Prefs, entrance int) Prefs {
 	p := Prefs{Order: owner.Order, Names: map[string]string{}}
 	for k, v := range owner.Names {
 		if len(k) > 0 && k[0] == 'c' { // shared cameras only, not the owner's door
 			p.Names[k] = v
 		}
-	}
-	hide := owner.Entrance1
-	if entrance == 2 {
-		hide = owner.Entrance2
-	}
-	for _, id := range hide {
-		p.Hidden = append(p.Hidden, "c"+strconv.Itoa(id))
 	}
 	return p
 }
@@ -157,21 +149,6 @@ func (a *App) viewPrefs(ctx context.Context, pr Principal, doors []Door) Prefs {
 		return p
 	}
 	p := defaultPrefs(a.prefs.Get(ctx), pr.Entrance)
-	// cameras hidden by entrance may also be door cameras of this account
-	hidden := map[int]bool{}
-	owner := a.prefs.Get(ctx)
-	list := owner.Entrance1
-	if pr.Entrance == 2 {
-		list = owner.Entrance2
-	}
-	for _, id := range list {
-		hidden[id] = true
-	}
-	for _, d := range doors {
-		if hidden[d.CameraID] {
-			p.Hidden = append(p.Hidden, doorKey(d))
-		}
-	}
 	return p
 }
 
@@ -203,38 +180,6 @@ func (a *App) owns(ctx context.Context, pr Principal, place, door, cam int) bool
 		}
 	}
 	return false
-}
-
-// sameBuilding: a new account must see at least one of the owner's cameras,
-// so only neighbours can register (and use the free traffic of the site).
-func (a *App) sameBuilding(ctx context.Context, doors []Door, cams []Camera) (bool, error) {
-	if a.store.Get(ctx) == nil {
-		return false, errors.New("Сайт временно недоступен: владелец не подключил Дом.ру")
-	}
-	od, oc, err := a.devices(ctx, false)
-	if err != nil {
-		return false, errors.New("Не удалось проверить дом, попробуйте позже")
-	}
-	mine := map[int]bool{}
-	for _, d := range od {
-		if d.CameraID != 0 {
-			mine[d.CameraID] = true
-		}
-	}
-	for _, c := range oc {
-		mine[c.ID] = true
-	}
-	for _, d := range doors {
-		if mine[d.CameraID] {
-			return true, nil
-		}
-	}
-	for _, c := range cams {
-		if mine[c.ID] {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // ---------- cookies ----------

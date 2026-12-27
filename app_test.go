@@ -224,9 +224,6 @@ func TestEndToEnd(t *testing.T) {
 		json.NewDecoder(resp.Body).Decode(&out)
 		return resp.StatusCode, out
 	}
-	if code, _ := jsonReq(c, "POST", "/api/admin/entrances", `{"e1":[556],"e2":[]}`); code != 200 {
-		t.Fatal("owner could not set entrance cameras")
-	}
 
 	rjar, _ := cookiejar.New(nil)
 	rc := &http.Client{Jar: rjar}
@@ -257,8 +254,8 @@ func TestEndToEnd(t *testing.T) {
 	if code, _ := rpost("/join/profile", url.Values{"name": {"Ivan"}, "entrance": {"1"}, "apt": {"57"}, "consent": {"yes"}, "terms": {"yes"}}); code != 400 {
 		t.Fatal("latin name accepted")
 	}
-	if code, _ := rpost("/join/profile", url.Values{"name": {"Иван"}, "entrance": {"3"}, "apt": {"57"}, "consent": {"yes"}, "terms": {"yes"}}); code != 400 {
-		t.Fatal("entrance 3 accepted")
+	if code, _ := rpost("/join/profile", url.Values{"name": {"Иван"}, "entrance": {"41"}, "apt": {"57"}, "consent": {"yes"}, "terms": {"yes"}}); code != 400 {
+		t.Fatal("entrance 41 accepted")
 	}
 	if code, _ := rpost("/join/profile", url.Values{"name": {"Иван"}, "entrance": {"1"}, "apt": {"0"}, "consent": {"yes"}, "terms": {"yes"}}); code != 400 {
 		t.Fatal("apartment 0 accepted")
@@ -285,8 +282,8 @@ func TestEndToEnd(t *testing.T) {
 	if !strings.Contains(rhome, `data-key="c556"`) || !strings.Contains(between(rhome, `data-key="c556"`, ">"), "") {
 		t.Fatal("camera missing")
 	}
-	if !strings.Contains(rhome, `is-hidden" data-key="c556"`) {
-		t.Fatal("camera of the other entrance should be hidden by default")
+	if strings.Contains(rhome, `is-hidden" data-key="c556"`) {
+		t.Fatal("nothing is hidden by default")
 	}
 	// the resident opens their own door through their own account
 	if code, _ := jsonReq(rc, "POST", "/api/open", `{"place":10,"door":20}`); code != 200 || opened != 2 {
@@ -305,34 +302,44 @@ func TestEndToEnd(t *testing.T) {
 	if code, _ := jsonReq(rc, "POST", "/api/admin/residents/x/block", ``); code != 404 {
 		t.Fatal("resident used admin api")
 	}
-	if code, _ := jsonReq(rc, "POST", "/api/admin/entrances", `{}`); code != 404 {
-		t.Fatal("resident changed entrances")
-	}
 	// own view settings; parking markup is not theirs to change
-	if code, _ := jsonReq(rc, "POST", "/api/prefs", `{"o":["c556"],"h":[],"pl":[{"c":"x","k":"p","p":[[0,0],[1,1]],"l0":0.1,"l1":0.1}]}`); code != 200 {
+	if code, _ := jsonReq(rc, "POST", "/api/prefs", `{"o":["c556"],"h":["c556"],"pl":[{"c":"x","k":"p","p":[[0,0],[1,1]],"l0":0.1,"l1":0.1}]}`); code != 200 {
 		t.Fatal("resident prefs not saved")
 	}
 	if len(app.prefs.Get(context.Background()).ParkingLanes) != 0 {
 		t.Fatal("resident changed parking lanes")
 	}
-	if rhome := body(mustGet(t, rc, srv.URL+"/")); strings.Contains(rhome, `is-hidden" data-key="c556"`) {
+	if rhome := body(mustGet(t, rc, srv.URL+"/")); !strings.Contains(rhome, `is-hidden" data-key="c556"`) {
 		t.Fatal("resident's own settings ignored")
 	}
 	if r := mustGet(t, rc, srv.URL+"/api/snapshot?camera=999"); r.StatusCode != 403 {
 		t.Fatalf("resident saw a foreign camera: %d", r.StatusCode)
 	}
 
-	// Parking: the first check is allowed, the next one only after the cooldown.
-	if code, _ := jsonReq(c, "POST", "/api/prefs", `{"pc":["c556"],"e1":[556]}`); code != 200 {
-		t.Fatal("owner parking cameras not saved")
+	// Parking works per camera of the user's own account. The owner's markup is locked.
+	lane := `{"c":"","k":"p","p":[[0.1,0.6],[0.9,0.62]],"l0":0.1,"l1":0.1}`
+	if code, _ := jsonReq(c, "POST", "/api/parking/markup", `{"camera":556,"parking":true,"manual":true,"lanes":[`+lane+`]}`); code != 200 {
+		t.Fatal("owner markup not saved")
 	}
-	if r := mustGet(t, rc, srv.URL+"/api/parking/frame/d10-20"); r.StatusCode != 403 {
-		t.Fatalf("resident got a frame of a non-parking camera: %d", r.StatusCode)
+	if mk, _ := app.parking.Markup(context.Background(), 556); !mk.Parking || !mk.Locked || len(mk.Lanes) != 1 {
+		t.Fatalf("owner markup wrong: %+v", mk)
 	}
-	if b := body(mustGet(t, rc, srv.URL+"/parking")); strings.Contains(b, "js-setup") || strings.Contains(b, "pk-settings") {
-		t.Fatal("resident sees the parking markup editor")
+	if code, _ := jsonReq(rc, "POST", "/api/parking/markup", `{"camera":556,"parking":false}`); code != 403 {
+		t.Fatal("resident changed the owner's markup")
 	}
-	if r := mustGet(t, c, srv.URL+"/parking"); r.Header.Get("Cross-Origin-Embedder-Policy") != "require-corp" || !strings.Contains(body(r), "js-setup") {
+	if code, _ := jsonReq(rc, "POST", "/api/parking/markup", `{"camera":999,"parking":true,"lanes":[`+lane+`]}`); code != 403 {
+		t.Fatal("resident marked up a foreign camera")
+	}
+	if code, _ := jsonReq(c, "POST", "/api/parking/markup", `{"camera":556,"parking":true,"manual":true,"lanes":[{"c":"","k":"x","p":[[0,0]],"l0":0,"l1":0}]}`); code != 400 {
+		t.Fatal("broken lanes accepted")
+	}
+	if r := mustGet(t, rc, srv.URL+"/api/parking/frame/c999"); r.StatusCode != 403 {
+		t.Fatalf("resident got a frame of a foreign camera: %d", r.StatusCode)
+	}
+	if b := body(mustGet(t, rc, srv.URL+"/parking")); !strings.Contains(b, `"camera":556`) || strings.Contains(b, `"edit":true`) {
+		t.Fatal("resident parking page: own camera missing or the owner's markup editable")
+	}
+	if r := mustGet(t, c, srv.URL+"/parking"); r.Header.Get("Cross-Origin-Embedder-Policy") != "require-corp" || !strings.Contains(body(r), `"edit":true`) {
 		t.Fatal("owner parking page: no editor or no isolation")
 	}
 	if r := mustGet(t, c, srv.URL+"/static/models/yolox-tiny/yolox_tiny.onnx"); r.StatusCode != 200 || r.Header.Get("X-Size") != "20219662" || len(body(r)) != 20219662 {
@@ -341,26 +348,33 @@ func TestEndToEnd(t *testing.T) {
 	if r := mustGet(t, rc, srv.URL+"/api/parking/frame/c556"); r.StatusCode != 200 {
 		t.Fatalf("parking frame: %d", r.StatusCode)
 	}
-	code, claim := jsonReq(rc, "POST", "/api/parking/claim", ``)
-	if code != 200 {
-		t.Fatalf("claim: %d", code)
+	code, claim := jsonReq(rc, "POST", "/api/parking/claim", `{"cams":[556,999]}`)
+	if code != 200 || len(claim["cams"].([]any)) != 1 {
+		t.Fatalf("claim: %d %v", code, claim)
 	}
-	if code, _ := jsonReq(rc, "POST", "/api/parking/result", `{"token":"`+claim["token"].(string)+`","cams":[{"key":"c999","name":"A","free":3,"cars":5}]}`); code != 400 {
-		t.Fatal("unknown parking camera accepted")
+	tok := claim["token"].(string)
+	if code, _ := jsonReq(rc, "POST", "/api/parking/result", `{"token":"`+tok+`","cams":[{"camera":999,"free":3,"cars":5}]}`); code != 409 {
+		t.Fatal("result for a foreign camera accepted")
 	}
-	if code, _ := jsonReq(rc, "POST", "/api/parking/result", `{"token":"`+claim["token"].(string)+`","cams":[{"key":"c556","name":"<b>x</b>","free":3,"cars":5}]}`); code != 200 {
+	if code, _ := jsonReq(rc, "POST", "/api/parking/result", `{"token":"`+tok+`","cams":[{"camera":556,"free":3,"cars":5,"img":"data:image/jpeg;base64,PHN2Zz4="}]}`); code != 400 {
+		t.Fatal("non-JPEG picture accepted")
+	}
+	if code, _ := jsonReq(rc, "POST", "/api/parking/result", `{"token":"`+tok+`","cams":[{"camera":556,"free":3,"cars":5}]}`); code != 200 {
 		t.Fatalf("result: %d", code)
 	}
-	if code, st := jsonReq(rc, "POST", "/api/parking/claim", ``); code != 429 || st["next_allowed"] == nil {
-		t.Fatalf("second resident check allowed: %d", code)
+	if code, st := jsonReq(rc, "POST", "/api/parking/claim", `{"cams":[556]}`); code != 200 || len(st["cams"].([]any)) != 0 {
+		t.Fatalf("second resident check allowed: %v", st)
+	}
+	if _, st := jsonReq(rc, "GET", "/api/parking/state", ``); st["cams"].(map[string]any)["556"].(map[string]any)["next_allowed"] == nil {
+		t.Fatal("state has no next check time")
 	}
 	// mistake reports: only real JPEGs of parking cameras, the list only for the owner
 	jpg := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString([]byte{0xFF, 0xD8, 0xFF, 0xE0, 1, 2})
 	if code, _ := jsonReq(rc, "POST", "/api/parking/report", `{"cam":"c556","kind":"taken","points":[[0.5,0.5]],"comment":"<script>x</script>","img":"data:image/jpeg;base64,PHN2Zz4="}`); code != 400 {
 		t.Fatal("report with a non-JPEG accepted")
 	}
-	if code, _ := jsonReq(rc, "POST", "/api/parking/report", `{"cam":"d10-20","kind":"taken","points":[[0.5,0.5]],"img":"`+jpg+`"}`); code != 400 {
-		t.Fatal("report on a non-parking camera accepted")
+	if code, _ := jsonReq(rc, "POST", "/api/parking/report", `{"cam":"c999","kind":"taken","points":[[0.5,0.5]],"img":"`+jpg+`"}`); code != 400 {
+		t.Fatal("report on a foreign camera accepted")
 	}
 	if code, _ := jsonReq(rc, "POST", "/api/parking/report", `{"cam":"c556","kind":"taken","points":[[0.5,0.5],[0.2,0.4]],"comment":"тут проезд","img":"`+jpg+`"}`); code != 200 {
 		t.Fatal("report rejected")
@@ -371,8 +385,8 @@ func TestEndToEnd(t *testing.T) {
 	if code, res := jsonReq(c, "GET", "/api/admin/reports", ``); code != 200 || len(res["reports"].([]any)) != 1 {
 		t.Fatal("owner does not see the report")
 	}
-	if code, _ := jsonReq(c, "POST", "/api/parking/claim", ``); code != 200 {
-		t.Fatal("owner is not limited")
+	if code, st := jsonReq(c, "POST", "/api/parking/claim", `{"cams":[556]}`); code != 200 || len(st["cams"].([]any)) != 1 {
+		t.Fatal("owner is limited")
 	}
 
 	// Password: set own one (signed in via Dom.ru, no old password needed), then log in with it.

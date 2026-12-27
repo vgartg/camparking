@@ -91,11 +91,8 @@ func (a *App) checkResident(ctx context.Context, r Resident) (lost bool, err err
 	if !hasPlace {
 		return true, nil
 	}
-	same, err := a.sameBuilding(ctx, doors, cams)
-	if err != nil {
-		return false, err
-	}
-	return !same, nil
+	_ = cams
+	return false, nil
 }
 
 func (a *App) checkAllResidents(ctx context.Context) (checked, blocked int) {

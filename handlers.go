@@ -17,7 +17,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,7 +50,7 @@ type App struct {
 	users   *UsersStore
 	gate    *StreamGate
 	traffic *Traffic
-	parking *ParkingShared
+	parking *ParkingStore
 	reports *ReportsStore
 
 	backupHashKey []byte
@@ -112,7 +111,7 @@ func newApp(cfg Config) (*App, error) {
 		users:         &UsersStore{store: store, signKey: cfg.deriveKey("users-backup")},
 		gate:          newStreamGate(3, 3*time.Minute, time.Minute, time.Duration(cfg.ResidentLiveMinutes)*time.Minute),
 		traffic:       &Traffic{store: store},
-		parking:       &ParkingShared{store: store},
+		parking:       newParkingStore(store),
 		reports:       &ReportsStore{store: store},
 		backupHashKey: cfg.deriveKey("backup-hash"),
 		canon:         newCanonical(),
@@ -202,6 +201,7 @@ func (a *App) routes() http.Handler {
 	mux.Handle("POST /api/parking/claim", a.auth(a.apiParkingClaim))
 	mux.Handle("POST /api/parking/result", a.auth(a.apiParkingResult))
 	mux.Handle("POST /api/parking/report", a.auth(a.apiParkingReport))
+	mux.Handle("POST /api/parking/markup", a.auth(a.apiParkingMarkup))
 
 	// owner only
 	mux.Handle("GET /setup", a.admin(a.setupPage))
@@ -214,7 +214,6 @@ func (a *App) routes() http.Handler {
 	mux.Handle("GET /api/diag/stream/{camera}", a.admin(a.apiDiagStream))
 	mux.Handle("GET /admin", a.admin(a.adminPage))
 	mux.Handle("GET /api/admin/state", a.admin(a.apiAdminState))
-	mux.Handle("POST /api/admin/entrances", a.admin(a.apiAdminEntrances))
 	mux.Handle("POST /api/admin/demo", a.admin(a.apiAdminDemo))
 	mux.Handle("POST /api/admin/residents/{id}/{action}", a.admin(a.apiAdminAction))
 	mux.Handle("POST /api/admin/restore", a.admin(a.apiAdminRestore))
@@ -916,74 +915,51 @@ func (a *App) apiPrefsSave(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-type parkingCam struct {
-	Key    string `json:"key"`
-	Name   string `json:"name"`
-	Place  int    `json:"place,omitempty"`
-	Door   int    `json:"door,omitempty"`
-	Camera int    `json:"camera,omitempty"`
-	Hidden bool   `json:"hidden,omitempty"`
-}
-
 func (a *App) parkingPage(w http.ResponseWriter, r *http.Request) {
 	pr := principalFrom(r)
 	if pr.Admin && a.store.Get(r.Context()) == nil {
 		http.Redirect(w, r, "/setup", http.StatusSeeOther)
 		return
 	}
-	// parking always uses the owner's street cameras and markup
+	// every user sees parking on the cameras of their own Dom.ru account
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	doors, cams, err := a.devices(ctx, false)
+	list, err := a.parkingCams(ctx, pr)
 	data := map[string]any{}
-	if err != nil {
-		data["Error"] = "Камеры парковки сейчас недоступны"
+	if err != nil && len(list) == 0 {
+		data["Error"] = "Камеры сейчас недоступны"
 	}
-	prefs := a.prefs.Get(r.Context())
-	parking := map[string]bool{}
-	for _, k := range prefs.ParkingCams {
-		parking[k] = true
+	if list == nil {
+		list = []parkingCam{}
 	}
-	var list []parkingCam
-	for _, it := range buildItems(doors, cams, prefs) {
-		if !pr.Admin && !parking[it.Key] {
-			continue
-		}
-		list = append(list, parkingCam{Key: it.Key, Name: it.Name, Camera: it.CameraID, Hidden: it.Hidden})
-	}
-	bootPrefs := map[string]any{"pc": prefs.ParkingCams, "pl": prefs.ParkingLanes}
-	boot, _ := json.Marshal(map[string]any{"cams": list, "prefs": bootPrefs, "admin": pr.Admin, "cooldown": int(parkingCooldown.Seconds())})
+	boot, _ := json.Marshal(map[string]any{"cams": list, "admin": pr.Admin, "demo": pr.Demo,
+		"cooldown": int(parkingCooldown.Seconds()), "recheck": int(notStreetRecheck.Seconds()), "now": time.Now().Unix()})
 	data["Boot"] = template.JS(boot) // json.Marshal escapes <, > and &
 	a.render(w, "parking", a.pageData(r, "parking", data))
 }
 
-// apiParkingFrame returns a full-size frame of a parking camera taken through
-// the owner's account; residents only get the cameras marked for parking.
+// apiParkingFrame returns a full-size frame of one of the user's cameras,
+// taken through the user's own Dom.ru account.
 func (a *App) apiParkingFrame(w http.ResponseWriter, r *http.Request) {
 	pr := principalFrom(r)
 	key := r.PathValue("key")
-	prefs := a.prefs.Get(r.Context())
-	if !pr.Admin && !slices.Contains(prefs.ParkingCams, key) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	doors, cams, err := a.devices(r.Context(), false)
-	if err != nil {
+	items, err := a.userCams(r.Context(), pr)
+	if err != nil && len(items) == 0 {
 		http.Error(w, "unavailable", http.StatusBadGateway)
 		return
 	}
 	var item *Item
-	for _, it := range buildItems(doors, cams, prefs) {
+	for _, it := range items {
 		if it.Key == key {
 			it := it
 			item = &it
 		}
 	}
-	if item == nil || item.CameraID == 0 {
-		http.Error(w, "not found", http.StatusNotFound)
+	if item == nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	data, err := a.sharedSnapshot(r.Context(), a.domru, 0, 0, item.CameraID, true)
+	data, err := a.sharedSnapshot(r.Context(), a.domruFor(pr), 0, 0, item.CameraID, true)
 	if err != nil {
 		http.Error(w, "frame unavailable", http.StatusBadGateway)
 		return

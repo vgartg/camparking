@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"net/http"
-	"slices"
 	"time"
 )
 
@@ -27,13 +26,6 @@ type residentView struct {
 	Demo     bool   `json:"demo,omitempty"`
 }
 
-type entranceCam struct {
-	ID   int    `json:"id"`
-	Name string `json:"name"`
-	E1   bool   `json:"e1"`
-	E2   bool   `json:"e2"`
-}
-
 func (a *App) apiAdminState(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	list, _ := a.users.List(ctx)
@@ -43,20 +35,8 @@ func (a *App) apiAdminState(w http.ResponseWriter, r *http.Request) {
 		views = append(views, residentView{ID: u.ID, Name: u.Name, Entrance: u.Entrance, Apt: u.Apt, Login: u.Login,
 			Created: u.Created, Disabled: u.Disabled, AutoOff: u.AutoOff, LastSeen: seen[u.ID], Traffic: traffic[u.ID], Demo: u.Demo})
 	}
-	prefs := a.prefs.Get(ctx)
-	var cams []entranceCam
-	if doors, cs, err := a.devices(ctx, false); err == nil {
-		for _, it := range buildItems(doors, cs, prefs) {
-			if it.CameraID == 0 {
-				continue
-			}
-			cams = append(cams, entranceCam{ID: it.CameraID, Name: it.Name,
-				E1: slices.Contains(prefs.Entrance1, it.CameraID), E2: slices.Contains(prefs.Entrance2, it.CameraID)})
-		}
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"residents":     views,
-		"cameras":       cams,
 		"backup":        a.users.Backup(ctx),
 		"live":          a.gate.Stats(),
 		"traffic":       a.traffic.Month(ctx),
@@ -90,23 +70,6 @@ func (a *App) apiAdminAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"backup": a.users.Backup(ctx)})
-}
-
-// apiAdminEntrances sets which cameras are hidden by default for each entrance.
-func (a *App) apiAdminEntrances(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		E1 []int `json:"e1"`
-		E2 []int `json:"e2"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil || len(req.E1) > 100 || len(req.E2) > 100 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверный запрос"})
-		return
-	}
-	p := a.prefs.Get(r.Context())
-	p.Entrance1, p.Entrance2 = req.E1, req.E2
-	a.prefs.Set(r.Context(), p)
-	a.setPrefsCookie(w, p)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // apiAdminRestore brings residents back after the free Key Value lost its data.

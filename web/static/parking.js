@@ -1,10 +1,19 @@
 (function () {
   'use strict';
   var boot = JSON.parse(document.getElementById('boot').textContent);
-  var cams = (boot.cams || []).filter(function (c) { return c.camera || c.door; });
-  var prefs = boot.prefs || {};
-  var selected = (prefs.pc || []).slice();
-  var lanes = (prefs.pl || []).slice();
+  // the user's own cameras; mk = the camera's parking markup (shared by everyone
+  // who has the camera), edit = this user may change it
+  var cams = (boot.cams || []).filter(function (c) { return c.camera; });
+  var NOW0 = boot.now || Math.round(Date.now() / 1000), RECHECK = boot.recheck || 259200;
+  var selected = [], lanes = [];
+  cams.forEach(function (c) {
+    if (!c.mk || !c.mk.parking) return;
+    selected.push(c.key);
+    (c.mk.lanes || []).forEach(function (l) { lanes.push(l); });
+  });
+  // a camera nobody has looked at yet (or one without cars, some days ago) is
+  // tried: are there cars on it?
+  function needsTry(c) { return c.edit && (!c.mk || (!c.mk.parking && !c.mk.locked && NOW0 - (c.mk.at || 0) > RECHECK)); }
   // COCO classes of YOLOX: 0 person, 2 car, 5 bus, 7 truck
   var PERSON = 0, VEHICLES = { 2: 1, 5: 1, 7: 1 };
   var MIN_SCORE = 0.35, LANE_SCORE = 0.25, WEAK_SCORE = 0.1, NEAR_H = 0.03, SAMPLES = 300;
@@ -33,6 +42,14 @@
   function median(a) { var s = a.slice().sort(function (x, y) { return x - y; }); return s[s.length >> 1]; }
   function snapURL(c) {
     return '/api/parking/frame/' + encodeURIComponent(c.key) + '?t=' + Date.now();
+  }
+  function saveMarkup(c, mk) {
+    var body = { camera: c.camera, parking: !!mk.parking, auto: !!mk.auto, manual: !!mk.manual, lanes: (mk.lanes || []).map(function (l) {
+      var o = { c: '', k: l.k, p: l.p, l0: l.l0, l1: l.l1 }; if (l.o && l.o.length) o.o = l.o; if (l.y) o.y = true; return o;
+    }), seen: mk.seen || [], checks: mk.checks || 0 };
+    c.mk = Object.assign({}, mk, { at: Math.round(Date.now() / 1000) });
+    return fetch('/api/parking/markup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || 'ошибка'); }); });
   }
   function loadImageOnce(url) {
     return new Promise(function (resolve, reject) {
@@ -107,6 +124,92 @@
   }
   // visible height of a car standing on the lane, from its length along the lane
   function carH(l, len, aspect) { return l.k === 'p' ? len * aspect / 2.3 : len * aspect * 0.8; }
+
+  // ---------- automatic markup ----------
+  // A camera nobody has marked up is marked from the cars seen on it. Every
+  // check adds the cars it saw to "seen" ([x, y, w, h, times seen]); parked
+  // cars come back to the same place, passing ones don't. Rows of such places
+  // become lanes, and the gaps between them are the places to find free.
+  var AUTO_MIN_CARS = 3, SEEN_MAX = 160;
+  function mergeSeen(seen, cars) {
+    var out = (seen || []).map(function (s) { return s.slice(); }), hit = {};
+    cars.forEach(function (c) {
+      if (c[3] < NEAR_H || c[1] + c[3] < 0.2) return;
+      for (var i = 0; i < out.length; i++) {
+        if (!hit[i] && iou(out[i], c) > 0.4) {
+          var n = out[i][4] || 1, k = 1 / (n + 1);
+          for (var j = 0; j < 4; j++) out[i][j] = out[i][j] * (1 - k) + c[j] * k;
+          out[i][4] = Math.min(99, n + 1); hit[i] = 1;
+          return;
+        }
+      }
+      out.push([c[0], c[1], c[2], c[3], 1]); hit[out.length - 1] = 1;
+    });
+    // the list is bounded: places seen once and long ago go first
+    if (out.length > SEEN_MAX) {
+      var idx = out.map(function (s, i) { return i; }).sort(function (a, b) { return (out[b][4] || 1) - (out[a][4] || 1) || b - a; });
+      out = idx.slice(0, SEEN_MAX).sort(function (a, b) { return a - b; }).map(function (i) { return out[i]; });
+    }
+    return out.map(function (s) { return s.slice(0, 4).map(function (v) { return Math.round(v * 1000) / 1000; }).concat([s[4] || 1]); });
+  }
+  // checks: how many checks fed "seen". After a few, only places seen at least
+  // twice count, so a car driving past does not draw a lane across the road.
+  function autoLanes(seen, aspect, checks) {
+    var minN = (checks || 1) >= 3 ? 2 : 1;
+    var boxes = (seen || []).filter(function (s) { return (s[4] || 1) >= minN && s[3] >= NEAR_H && s[2] < 0.5; });
+    boxes.sort(function (a, b) { return (a[0] + a[2] / 2) - (b[0] + b[2] / 2); });
+    var rows = [];
+    boxes.forEach(function (b) {
+      var cx = b[0] + b[2] / 2, yb = b[1] + b[3], best = null, bd = 1e9;
+      rows.forEach(function (r) {
+        var e = r[r.length - 1], ex = e[0] + e[2] / 2, ey = e[1] + e[3];
+        var dx = cx - ex, dy = Math.abs(yb - ey), size = Math.max(e[2], b[2]), hh = Math.max(e[3], b[3]);
+        // the same row: next along, about the same depth and size
+        if (dx < size * 0.2 || dx > size * 2.6 || dy > hh * 0.45) return;
+        if (b[3] > e[3] * 1.8 || e[3] > b[3] * 1.8) return;
+        var d = dy / hh + dx / size * 0.3;
+        if (d < bd) { bd = d; best = r; }
+      });
+      if (best) best.push(b); else rows.push([b]);
+    });
+    var out = [];
+    rows.forEach(function (r) {
+      if (r.length < 2) return;
+      var ratios = r.map(function (b) { return b[2] * aspect / b[3]; });
+      var k = median(ratios) >= 1.9 ? 'p' : 'f';
+      var pts = [[r[0][0], r[0][1] + r[0][3]]];
+      r.forEach(function (b) { pts.push([b[0] + b[2] / 2, b[1] + b[3]]); });
+      var e = r[r.length - 1];
+      pts.push([e[0] + e[2], e[1] + e[3]]);
+      // fewer points: average neighbours so the line is smooth
+      while (pts.length > 8) {
+        var m = [];
+        for (var i = 0; i < pts.length; i += 2) {
+          if (i === 0 || i + 1 >= pts.length) { m.push(pts[i]); if (i + 1 === pts.length - 1) m.push(pts[i + 1]); continue; }
+          m.push([(pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2]);
+        }
+        pts = m;
+      }
+      var clean = [];
+      pts.forEach(function (pt) {
+        var q = [Math.round(Math.min(1, Math.max(0, pt[0])) * 1000) / 1000, Math.round(Math.min(1, Math.max(0, pt[1])) * 1000) / 1000];
+        if (!clean.length || q[0] > clean[clean.length - 1][0] + 0.004) clean.push(q);
+      });
+      if (clean.length < 2) return;
+      // car length along the lane at both ends: a straight fit of the box
+      // widths over x, kept near the typical size of this row
+      var ws = r.map(function (b) { return b[2]; }), mw = median(ws);
+      var n = r.length, sx = 0, sy = 0, sxx = 0, sxy = 0;
+      r.forEach(function (b) { var x = b[0] + b[2] / 2; sx += x; sy += b[2]; sxx += x * x; sxy += x * b[2]; });
+      var den = n * sxx - sx * sx, slope = Math.abs(den) > 1e-9 ? (n * sxy - sx * sy) / den : 0, icpt = (sy - slope * sx) / n;
+      var lenAt = function (x) { return Math.round(Math.min(mw * 1.5, Math.max(mw * 0.67, (icpt + slope * x) * 0.95)) * 1000) / 1000; };
+      var lane = { k: k, p: clean, l0: lenAt(clean[0][0]), l1: lenAt(clean[clean.length - 1][0]) };
+      // a short row is a weak guess: its places are "probably free"
+      if (r.length < 4) lane.y = true;
+      out.push(lane);
+    });
+    return out;
+  }
 
   // ---------- progress bar ----------
   function progress(text, frac, etaSec) {
@@ -554,56 +657,76 @@
   function atTime(unix) { return new Date(unix * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); }
   var refreshBtn = document.querySelector('.js-refresh');
 
-  // Shows the shared result of the last check (made by anyone) without new requests to the cameras.
+  function cardHTML(inner) {
+    return '<div class="pk-frame">' + inner + '<span class="badge"></span></div>' +
+      '<div class="pk-info"><div class="pk-head"><h2></h2>' + '<button type="button" class="pk-report-btn js-report"><svg><use href="#i-flag"/></svg><span>Здесь ошибка</span></button>' + '</div><div class="pk-count"><b></b><span></span></div><div class="pk-sub"></div></div>';
+  }
+  function anyEditable() { return cams.some(function (c) { return c.edit; }); }
+  function emptyText() {
+    if (cams.some(needsTry)) return 'Нажмите «Обновить» — сайт сам найдёт среди ваших камер уличные, где видно машины, и разметит парковку.';
+    if (!cams.length) return 'В вашем договоре Дом.ру нет камер.';
+    return 'Среди ваших камер нет уличных, где видно машины.' + (anyEditable() ? ' Если парковка всё же видна, отметьте её вручную кнопкой «Разметка».' : '');
+  }
+
+  // Shows the shared results of the last checks (made by anyone who has the
+  // camera) without new requests to the cameras.
+  var lastState = null;
   function showShared(st) {
-    var last = st.last;
+    lastState = st;
+    var by = st.cams || {}, now = Date.now() / 1000, newest = 0, next = 0, running = false, canCheck = ADMIN;
     grid.innerHTML = '';
-    if (last) {
-      last.cams.forEach(function (c) {
-        var el = document.createElement('article');
-        el.className = 'pk-card';
-        el.innerHTML = '<div class="pk-frame"><img alt=""><span class="badge"></span></div>' +
-          '<div class="pk-info"><div class="pk-head"><h2></h2>' + '<button type="button" class="pk-report-btn js-report"><svg><use href="#i-flag"/></svg><span>Здесь ошибка</span></button>' + '</div><div class="pk-count"><b></b><span></span></div><div class="pk-sub"></div></div>';
-        el.dataset.key = c.key; el.dataset.at = last.at;
-        if (c.img) el.querySelector('img').src = c.img;
-        el.querySelector('.badge').textContent = atTime(last.at);
-        el.querySelector('h2').textContent = c.name;
-        setCount(el, c.free, c.maybe || 0);
-        grid.appendChild(el);
-      });
-    }
-    var now = Date.now() / 1000, msg = '', sum = null;
-    if (last) {
-      msg = 'проверка ' + ago(now - last.at) + ' (в ' + atTime(last.at) + ').';
-      sum = last.cams.reduce(function (s, c) { return s + (c.free || 0); }, 0);
-    }
-    if (st.running_by) msg += ' Сейчас идёт новая проверка — обновите страницу через минуту.';
-    else if (st.next_allowed) msg += ' Следующую проверку можно запустить в ' + atTime(st.next_allowed) + '.';
-    if (msg) setStatus(sum, msg); else statusEl.textContent = 'Нажмите «Обновить», чтобы проверить парковку.';
-    refreshBtn.disabled = !st.can_check;
+    selected.map(camByKey).filter(Boolean).forEach(function (c) {
+      var s = by[c.camera] || {}, res = s.result;
+      var el = document.createElement('article');
+      el.className = 'pk-card';
+      el.innerHTML = cardHTML('<img alt="">');
+      el.dataset.key = c.key;
+      el.querySelector('h2').textContent = c.name;
+      if (res) {
+        el.dataset.at = res.at;
+        if (res.img) el.querySelector('img').src = res.img;
+        el.querySelector('.badge').textContent = atTime(res.at);
+        setCount(el, res.free, res.maybe || 0);
+        newest = Math.max(newest, res.at);
+      } else {
+        el.querySelector('.badge').textContent = 'нет данных';
+        el.querySelector('.pk-count b').textContent = '—';
+        el.querySelector('.pk-count span').textContent = 'ещё не проверялась';
+      }
+      if (s.running_by) running = true;
+      if (s.next_allowed) next = next ? Math.min(next, s.next_allowed) : s.next_allowed;
+      else if (!s.running_by) canCheck = true;
+      grid.appendChild(el);
+    });
+    if (cams.some(needsTry)) canCheck = true;
+    var msg = '';
+    if (newest) msg = 'проверка ' + ago(now - newest) + ' (в ' + atTime(newest) + ').';
+    if (running) msg += ' Сейчас идёт новая проверка — обновите страницу через минуту.';
+    else if (!canCheck && next) msg += ' Следующую проверку можно запустить в ' + atTime(next) + '.';
+    if (!selected.length) statusEl.textContent = emptyText();
+    else if (msg) setStatus(null, msg);
+    else statusEl.textContent = 'Нажмите «Обновить», чтобы проверить парковку.';
+    refreshBtn.disabled = !canCheck;
   }
 
   function loadState() {
     return fetch('/api/parking/state').then(function (r) { return r.json(); });
   }
 
-  // start: page entry or the button. The owner always checks; a resident checks
-  // only if the shared result is old enough, otherwise sees the last one.
-  // Page entry: just the last shared result. A new check runs only by the button.
+  // Page entry: just the last shared results. A new check runs only by the button.
   function showLast() {
     loadState().then(showShared).catch(function (e) { statusEl.textContent = 'Не удалось получить данные: ' + e.message; });
   }
   function start() {
     if (running) return;
-    loadState().then(function (st) {
-      if (!st.can_check) { showShared(st); return; }
-      return fetch('/api/parking/claim', { method: 'POST' }).then(function (r) {
-        return r.json().then(function (j) {
-          if (!r.ok) { showShared(j); return; }
-          analyze(j.token);
-        });
-      });
-    }).catch(function (e) { statusEl.textContent = 'Не удалось получить данные: ' + e.message; });
+    var ids = cams.filter(function (c) { return selected.indexOf(c.key) >= 0 || needsTry(c); }).map(function (c) { return c.camera; });
+    if (!ids.length) { statusEl.textContent = emptyText(); return; }
+    fetch('/api/parking/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cams: ids }) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'ошибка'); return j; }); })
+      .then(function (j) {
+        if (!j.cams || !j.cams.length) { return loadState().then(showShared); }
+        analyze(j.token, j.cams);
+      }).catch(function (e) { statusEl.textContent = 'Не удалось получить данные: ' + e.message; });
   }
 
   function frameJPEG(canvas) {
@@ -615,76 +738,117 @@
     return url.length > 690000 ? '' : url;
   }
 
-  function analyze(token) {
+  function setLanes(key, list) {
+    lanes = lanes.filter(function (l) { return l.c !== key; }).concat(list.map(function (l) { return Object.assign({}, l, { c: key }); }));
+  }
+
+  function analyze(token, allowedIds) {
     if (running) return;
     var shared = [];
-    var list = selected.map(camByKey).filter(Boolean);
+    var list = cams.filter(function (c) { return allowedIds.indexOf(c.camera) >= 0; });
+    // cards: the street cameras now; a camera being tried gets one if cars are found
+    var cards = {};
     grid.innerHTML = '';
-    if (!list.length) {
-      statusEl.textContent = 'Нажмите «Разметка», выберите уличные камеры и отметьте полосы парковки.';
-      return;
-    }
-    var cards = list.map(function (c) {
+    function addCard(c) {
       var el = document.createElement('article');
       el.className = 'pk-card';
-      el.innerHTML = '<div class="pk-frame"><canvas></canvas><span class="badge">ожидание</span></div>' +
-        '<div class="pk-info"><div class="pk-head"><h2></h2>' + '<button type="button" class="pk-report-btn js-report"><svg><use href="#i-flag"/></svg><span>Здесь ошибка</span></button>' + '</div><div class="pk-count"><b>—</b><span></span></div><div class="pk-sub"></div></div>';
+      el.innerHTML = cardHTML('<canvas></canvas>');
+      el.querySelector('.badge').textContent = 'ожидание';
+      el.querySelector('.pk-count b').textContent = '—';
       el.dataset.key = c.key; el.dataset.at = Math.round(Date.now() / 1000);
       el.querySelector('h2').textContent = c.name;
       grid.appendChild(el);
+      cards[c.key] = el;
       return el;
+    }
+    // cameras not in this check (checked by someone a moment ago) keep their shared result
+    selected.forEach(function (k) {
+      var c = camByKey(k);
+      if (c && allowedIds.indexOf(c.camera) < 0) {
+        var s = (lastState && lastState.cams && lastState.cams[c.camera]) || {}, res = s.result, el = addCard(c);
+        el.querySelector('.pk-frame').innerHTML = '<img alt=""><span class="badge"></span>';
+        if (res) { el.dataset.at = res.at; if (res.img) el.querySelector('img').src = res.img; el.querySelector('.badge').textContent = atTime(res.at); setCount(el, res.free, res.maybe || 0); }
+      }
     });
+    list.forEach(function (c) { if (selected.indexOf(c.key) >= 0) addCard(c); });
     running = true;
-    // the progress bar shows what is going on; the status line would repeat it
     statusEl.textContent = '';
-    var total = 0, failed = 0, noLanes = 0, t0 = 0;
+    var total = 0, failed = 0, noLanes = 0, found = 0, tried = 0, t0 = 0;
     getModel().then(function (model) {
       t0 = Date.now();
       return list.reduce(function (p, c, idx) {
         return p.then(function () {
-          var el = cards[idx], badge = el.querySelector('.badge'), camLanes = analysisLanes(c.key);
+          var trying = selected.indexOf(c.key) < 0, el = cards[c.key];
           var step = function (d, n) {
-            var frac = (idx + d / n) / list.length, el = (Date.now() - t0) / 1000;
-            progress('Ищу машины: камера ' + (idx + 1) + ' из ' + list.length, frac, frac > 0.03 ? el / frac - el : null);
+            var frac = (idx + d / n) / list.length, sec = (Date.now() - t0) / 1000;
+            progress((trying ? 'Ищу уличные камеры: ' : 'Ищу машины: ') + 'камера ' + (idx + 1) + ' из ' + list.length, frac, frac > 0.03 ? sec / frac - sec : null);
           };
           step(0, 1);
-          badge.textContent = 'анализ…';
+          if (el) el.querySelector('.badge').textContent = 'анализ…';
           return loadFrame(c).then(function (img) {
-            return detectFrame(model, img, camLanes, step).then(function (det) {
-              var aspect = img.naturalWidth / img.naturalHeight;
+            return detectFrame(model, img, analysisLanes(c.key), step).then(function (det) {
+              var aspect = img.naturalWidth / img.naturalHeight, mk = c.mk || {};
               lastCars[c.key] = det.cars;
+              if (trying) {
+                tried++;
+                if (det.cars.length < AUTO_MIN_CARS) { return saveMarkup(c, { parking: false }).catch(function () {}); }
+                // a street camera: mark it up from the cars standing there now
+                found++;
+                var seen0 = mergeSeen([], det.cars);
+                mk = { parking: true, auto: true, seen: seen0, checks: 1, lanes: autoLanes(seen0, aspect, 1) };
+                selected.push(c.key); setLanes(c.key, mk.lanes);
+                saveMarkup(c, mk).catch(function (e) { console.warn('[parking] markup', e); });
+                el = addCard(c);
+              } else if (mk.auto && c.edit) {
+                // automatic markup learns from every check
+                var seen = mergeSeen(mk.seen, det.cars), checks = (mk.checks || 0) + 1, auto = autoLanes(seen, aspect, checks);
+                setLanes(c.key, auto);
+                saveMarkup(c, { parking: true, auto: true, seen: seen, checks: checks, lanes: auto }).catch(function (e) { console.warn('[parking] markup', e); });
+              }
+              var camLanes = analysisLanes(c.key), badge = el.querySelector('.badge');
               var results = camLanes.map(function (l) { return analyzeLane(l, det.cars, det.people, aspect, det.weak, det.all); });
               var free = 0, maybe = 0;
               results.forEach(function (r) { r.spots.forEach(function (b) { if (b.maybe) maybe++; else free++; }); });
               total += free;
               draw(el.querySelector('canvas'), img, det.cars, results, camLanes);
               badge.textContent = hhmm();
-              var b = el.querySelector('.pk-count b');
               if (!camLanes.length) {
                 noLanes++;
-                b.textContent = '—'; el.querySelector('.pk-count span').textContent = 'нет разметки';
+                el.querySelector('.pk-count b').textContent = '—'; el.querySelector('.pk-count span').textContent = 'нет разметки';
               } else {
                 setCount(el, free, maybe);
               }
               var carsN = results.reduce(function (s, r) { return s + r.attached.length; }, 0);
-              if (camLanes.length) shared.push({ key: c.key, name: c.name, free: free, maybe: maybe, cars: carsN, note: '', img: frameJPEG(el.querySelector('canvas')) });
+              if (camLanes.length) shared.push({ camera: c.camera, free: free, maybe: maybe, cars: carsN, img: frameJPEG(el.querySelector('canvas')) });
             });
           }).catch(function (e) {
             failed++;
-            badge.textContent = 'ошибка';
-            el.querySelector('.pk-sub').textContent = 'Не удалось проверить: ' + e.message;
+            if (el) {
+              el.querySelector('.badge').textContent = 'ошибка';
+              el.querySelector('.pk-sub').textContent = 'Не удалось проверить: ' + e.message;
+            }
             console.warn('[parking]', c.key, e);
           });
         });
       }, Promise.resolve());
     }).then(function () {
       progressDone();
-      setStatus(failed < list.length ? total : null, 'обновлено в ' + hhmm() + (failed ? ' · не удалось проверить камер: ' + failed : '') +
-        (noLanes ? ' · без разметки камер: ' + noLanes : '') + '.');
-      if (token && shared.length && failed < list.length) {
+      var parts = ['обновлено в ' + hhmm()];
+      if (found) parts.push('найдено уличных камер: ' + found);
+      if (failed) parts.push('не удалось проверить камер: ' + failed);
+      if (noLanes) parts.push('без разметки камер: ' + noLanes);
+      if (!selected.length) statusEl.textContent = emptyText();
+      else setStatus(null, parts.join(' · ') + '.');
+      if (token && shared.length) {
         return fetch('/api/parking/result', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token, cams: shared }) })
           .then(function () { return loadState(); })
-          .then(function (st) { if (!ADMIN && st.next_allowed) statusEl.appendChild(document.createTextNode(' Следующую проверку можно запустить в ' + atTime(st.next_allowed) + '.')); refreshBtn.disabled = !st.can_check; });
+          .then(function (st) {
+            lastState = st;
+            var next = 0, can = ADMIN;
+            selected.forEach(function (k) { var c = camByKey(k), s = c && st.cams && st.cams[c.camera]; if (!s) return; if (s.next_allowed) next = next ? Math.min(next, s.next_allowed) : s.next_allowed; else can = true; });
+            if (!can && next) statusEl.appendChild(document.createTextNode(' Следующую проверку можно запустить в ' + atTime(next) + '.'));
+            refreshBtn.disabled = !can;
+          });
       }
     }).catch(function (e) {
       progressDone();
@@ -793,13 +957,14 @@
   });
 
   // ---------- lane editor (the owner only) ----------
-  if (ADMIN && $('pk-settings')) setupEditor();
+  if ($('pk-settings') && anyEditable()) setupEditor();
+  else if (document.querySelector('.js-setup')) document.querySelector('.js-setup').hidden = true;
   function setupEditor() {
   var settings = $('pk-settings'), camSel = $('pk-cam'), camOn = $('pk-cam-on'), kindSel = $('pk-kind');
   var drawCanvas = $('pk-draw'), hint = $('pk-hint'), laneList = $('pk-lanes');
   var draftLanes = [], draftSel = [], frameImg = null, drawing = null, drawMode = 'lane';
 
-  cams.forEach(function (c) {
+  cams.filter(function (c) { return c.edit; }).forEach(function (c) {
     var o = document.createElement('option');
     o.value = c.key; o.textContent = c.name;
     camSel.appendChild(o);
@@ -945,18 +1110,41 @@
   document.querySelector('.js-setup').addEventListener('click', function () {
     if (!settings.hidden) { settings.hidden = true; return; }
     draftLanes = lanes.slice(); draftSel = selected.slice();
-    if (selected.length) camSel.value = selected[0];
+    var firstSel = selected.filter(function (k) { var c = camByKey(k); return c && c.edit; })[0];
+    if (firstSel) camSel.value = firstSel;
     settings.hidden = false; loadEditorFrame();
     settings.scrollIntoView({ behavior: 'smooth' });
   });
   document.querySelector('.js-close').addEventListener('click', function () { settings.hidden = true; });
+  document.querySelector('.js-auto').addEventListener('click', function () {
+    var c = camByKey(camSel.value);
+    if (!c) return;
+    fetch('/api/parking/markup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ camera: c.camera, reset: true }) })
+      .then(function (r) { if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || 'ошибка'); }); })
+      .then(function () {
+        c.mk = null;
+        selected = selected.filter(function (k) { return k !== c.key; });
+        lanes = lanes.filter(function (l) { return l.c !== c.key; });
+        draftSel = draftSel.filter(function (k) { return k !== c.key; });
+        draftLanes = draftLanes.filter(function (l) { return l.c !== c.key; });
+        settings.hidden = true;
+        if (lastState) showShared(lastState);
+        toast('Разметка сброшена. Нажмите «Обновить» — сайт разметит камеру сам');
+      }).catch(function (e) { toast('Не получилось: ' + e.message, true); });
+  });
   document.querySelector('.js-save').addEventListener('click', function () {
-    fetch('/api/prefs').then(function (r) { return r.json(); }).then(function (p) {
-      p.pc = draftSel; p.pl = draftLanes; delete p.p;
-      return fetch('/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) });
-    }).then(function (r) {
-      if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || 'ошибка'); });
-      selected = draftSel.slice(); lanes = draftLanes.slice(); settings.hidden = true; toast('Сохранено. Нажмите «Обновить», чтобы проверить с новой разметкой');
+    // only cameras whose markup really changed; a hand-drawn markup stops the automatic one
+    var jobs = [];
+    cams.filter(function (c) { return c.edit; }).forEach(function (c) {
+      var was = JSON.stringify([selected.indexOf(c.key) >= 0, lanesOf(c.key)]), now = JSON.stringify([draftSel.indexOf(c.key) >= 0, lanesOf(c.key, draftLanes)]);
+      if (was === now) return;
+      var mk = c.mk || {};
+      jobs.push(function () { return saveMarkup(c, { parking: draftSel.indexOf(c.key) >= 0, auto: false, manual: true, lanes: lanesOf(c.key, draftLanes), seen: mk.seen, checks: mk.checks }); });
+    });
+    jobs.reduce(function (p, job) { return p.then(job); }, Promise.resolve()).then(function () {
+      selected = draftSel.slice(); lanes = draftLanes.slice(); settings.hidden = true;
+      toast(jobs.length ? 'Сохранено. Нажмите «Обновить», чтобы проверить с новой разметкой' : 'Изменений нет');
+      if (lastState) showShared(lastState);
     }).catch(function (e) { toast('Не сохранилось: ' + e.message, true); });
   });
   }

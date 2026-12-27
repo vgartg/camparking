@@ -33,6 +33,9 @@ type ParkingReport struct {
 	By       string       `json:"by"`
 	UserID   string       `json:"uid"`
 	Cam      string       `json:"cam"`
+	Camera   int          `json:"camera,omitempty"`
+	Auto     bool         `json:"auto,omitempty"`   // the camera had automatic markup
+	Locked   bool         `json:"locked,omitempty"` // the owner's markup
 	CamName  string       `json:"cam_name"`
 	Kind     string       `json:"kind"`
 	Points   [][2]float64 `json:"points,omitempty"`
@@ -138,9 +141,16 @@ func (a *App) apiParkingReport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверные данные"})
 		return
 	}
-	prefs := a.prefs.Get(r.Context())
-	if !slices.Contains(prefs.ParkingCams, req.Cam) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "камера не из списка парковки"})
+	var item Item
+	if items, _ := a.userCams(r.Context(), pr); true {
+		for _, it := range items {
+			if it.Key == req.Cam {
+				item = it
+			}
+		}
+	}
+	if item.CameraID == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "это не ваша камера"})
 		return
 	}
 	who := "a"
@@ -151,17 +161,11 @@ func (a *App) apiParkingReport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Слишком много сообщений за день, попробуйте завтра"})
 		return
 	}
-	name := req.Cam
-	if doors, cams, err := a.devices(r.Context(), false); err == nil {
-		for _, it := range buildItems(doors, cams, prefs) {
-			if it.Key == req.Cam {
-				name = it.Name
-			}
-		}
-	}
+	name := item.Name
+	mk, _ := a.parking.Markup(r.Context(), item.CameraID)
 	a.reports.add(r.Context(), ParkingReport{
 		ID: randomToken(9), At: time.Now().Unix(), By: pr.Display(), UserID: who,
-		Cam: req.Cam, CamName: name, Kind: req.Kind, Points: req.Points, HasPoint: len(req.Points) > 0,
+		Cam: req.Cam, Camera: item.CameraID, CamName: name, Auto: mk.Auto, Locked: mk.Locked, Kind: req.Kind, Points: req.Points, HasPoint: len(req.Points) > 0,
 		Comment: cleanText(req.Comment, reportMaxText), ResultAt: req.ResultAt, Img: req.Img,
 	})
 	slog.Info("parking report", "cam", req.Cam, "kind", req.Kind)
