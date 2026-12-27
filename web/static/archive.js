@@ -32,7 +32,18 @@
     }
   }
 
-  function show(text) { msg.textContent = text || ''; msg.hidden = !text; }
+  function show(text) {
+    msg.textContent = text || ''; msg.hidden = !text;
+    // "Архив доступен с 24.12.2026 17:01:00": offer to jump to the oldest record
+    var m = /(\d\d)\.(\d\d)\.(\d{4}) (\d\d):(\d\d)/.exec(text || '');
+    if (!m) return;
+    var t = Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]) / 1000 - 3 * 3600 + 180;
+    msg.textContent = '';
+    var p = document.createElement('p'); p.textContent = text; msg.appendChild(p);
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'btn small red'; b.textContent = 'Перейти к началу записи';
+    b.addEventListener('click', function () { play(t); loadEventsFor(t); });
+    var w = document.createElement('div'); w.appendChild(p); w.appendChild(b); msg.appendChild(w);
+  }
 
   function stop() {
     clearTimeout(seekTimer);
@@ -44,7 +55,7 @@
     stop();
     t = Math.max(now() - DAYS * 86400 + 120, Math.min(now() - 5, Math.floor(t)));
     ts0 = t; pos = t; follow = true; paused = false; setPlayIcon();
-    show('Загружаю запись…');
+    show('Загружаю запись… Старые записи Дом.ру ищет до 20 секунд.');
     if (soundBtn) soundBtn.hidden = true;
     var url = '/api/archive/' + cam + '?ts=' + t;
     player = mpegts.createPlayer({ type: 'flv', isLive: true, url: url },

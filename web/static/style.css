@@ -117,6 +117,7 @@ body.editing .sound { display: none; }
 .ar-screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .ar-msg { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; color: #ddd; background: rgba(0,0,0,.45); }
 .ar-msg[hidden] { display: none; }
+.ar-msg p { margin: 0 0 10px; }
 .ar-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .ar-day { background: var(--card); color: inherit; border: 1px solid var(--line, #333); border-radius: 999px; padding: 8px 12px; font: inherit; }
 .ar-time { background: var(--red); color: #fff; border-radius: 999px; padding: 6px 16px; font-size: calc(19px * var(--fs)); font-variant-numeric: tabular-nums; }
