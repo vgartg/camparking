@@ -115,6 +115,7 @@ func (a *App) staticPage(name string) http.HandlerFunc {
 		if pr, ok := a.resolve(r); ok {
 			data["Admin"] = pr.Admin
 			data["Resident"] = !pr.Admin
+			data["Archive"] = pr.Admin || a.cfg.ArchiveAll
 			data["Greeting"] = firstName(pr.Name)
 			data["Nav"] = name
 		}

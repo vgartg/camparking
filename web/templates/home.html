@@ -38,9 +38,9 @@
       <input class="rename" value="{{.Name}}" maxlength="40" aria-label="Название камеры" hidden>
       {{if .Address}}<p>{{.Address}}</p>{{end}}
     </div>
-    <div class="actions{{if .CameraID}} has-ar{{end}}">
+    <div class="actions{{if and $.Archive .CameraID}} has-ar{{end}}">
       {{if .CameraID}}<button class="btn js-live"><svg><use href="#i-play"/></svg><span>Видео</span></button>{{end}}
-      {{if .CameraID}}<button class="btn js-archive" title="Запись за прошлые дни"><svg><use href="#i-history"/></svg><span>Архив</span></button>{{end}}
+      {{if and $.Archive .CameraID}}<button class="btn js-archive" title="Запись за прошлые дни"><svg><use href="#i-history"/></svg><span>Архив</span></button>{{end}}
       {{if .AllowOpen}}<button class="btn open js-open"><span class="fill"></span><span class="label"><svg><use href="#i-door"/></svg><span class="text">Открыть дверь</span></span></button>{{end}}
     </div>
   </article>
@@ -55,6 +55,7 @@
 <script src="{{asset "vendor/mpegts.min.js"}}"></script>
 <script src="{{asset "vendor/Sortable.min.js"}}"></script>
 <script src="{{asset "app.js"}}"></script>
+{{if .Archive}}
 <div id="ar" class="modal ar" hidden>
   <div class="modal-box ar-box" role="dialog" aria-label="Архив камеры">
     <div class="modal-head"><h2>Архив · <span class="ar-title"></span></h2><button type="button" class="icon js-ar-close" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></div>
@@ -82,4 +83,5 @@
   </div>
 </div>
 <script src="{{asset "archive.js"}}"></script>
+{{end}}
 {{end}}

@@ -136,6 +136,14 @@ func (a *App) apiArchive(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if !pr.Admin {
 		// residents: only their own cameras, and the same session limits as live video
+		if !a.cfg.ArchiveAll {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		if a.overCap(ctx) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": capMsg})
+			return
+		}
 		if !a.owns(ctx, pr, 0, 0, cam) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
@@ -199,7 +207,7 @@ func (a *App) apiArchiveEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pr := principalFrom(r)
-	if !pr.Admin && !a.owns(r.Context(), pr, 0, 0, cam) {
+	if !pr.Admin && (!a.cfg.ArchiveAll || !a.owns(r.Context(), pr, 0, 0, cam)) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}

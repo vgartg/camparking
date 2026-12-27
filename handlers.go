@@ -67,6 +67,9 @@ type App struct {
 	devCams  []Camera
 
 	seenMu   sync.Mutex
+	capMu    sync.Mutex // guards capAt and capOver (monthly traffic cap)
+	capAt    time.Time
+	capOver  bool
 	seen     map[string]time.Time
 	seenSave map[string]time.Time
 
@@ -530,6 +533,7 @@ func (a *App) pageData(r *http.Request, nav string, data map[string]any) map[str
 	pr := principalFrom(r)
 	data["Nav"] = nav
 	data["Admin"] = pr.Admin
+	data["Archive"] = pr.Admin || a.cfg.ArchiveAll
 	data["Resident"] = !pr.Admin
 	data["Greeting"] = firstName(pr.Name)
 	data["TempPW"] = pr.TempPW
@@ -807,6 +811,10 @@ func (a *App) apiStream(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		if a.overCap(ctx) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": capMsg, "retry_after": 3600})
+			return
+		}
 		limit, release, gerr := a.gate.Acquire(pr.ID)
 		if gerr != nil {
 			ge := gerr.(*gateError)
@@ -1013,6 +1021,10 @@ func (a *App) apiLiveCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := a.gate.Stats()
+	if a.overCap(r.Context()) {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": capMsg, "retry_after": 3600})
+		return
+	}
 	if ge := a.gate.Check(pr.ID); ge != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": ge.msg, "retry_after": int(ge.retryAfter.Seconds()) + 1})
 		return

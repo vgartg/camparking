@@ -327,6 +327,23 @@ func (t *Traffic) Month(ctx context.Context) map[string]int64 {
 	return out
 }
 
+// overCap: this month's traffic has reached the cap set for residents' video.
+// The total is read from Redis at most once a minute.
+func (a *App) overCap(ctx context.Context) bool {
+	if a.cfg.TrafficCapGB <= 0 {
+		return false
+	}
+	a.capMu.Lock()
+	defer a.capMu.Unlock()
+	if time.Since(a.capAt) > time.Minute {
+		a.capAt = time.Now()
+		a.capOver = a.traffic.Month(ctx)["all"] >= int64(a.cfg.TrafficCapGB)<<30
+	}
+	return a.capOver
+}
+
+const capMsg = "Видео и архив для жителей на паузе до 1-го числа: закончился месячный трафик сервера. Фото, двери и парковка работают."
+
 // ---------- metering every response ----------
 
 type meterKey struct{}

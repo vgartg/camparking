@@ -38,3 +38,23 @@ func TestArchiveClosed(t *testing.T) {
 }
 
 func itoa64(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestArchiveOffForResidents(t *testing.T) {
+	c := Config{}
+	t.Setenv("RENDER", "true")
+	t.Setenv("ARCHIVE_ALL", "")
+	t.Setenv("TRAFFIC_CAP_GB", "")
+	t.Setenv("APP_PASSWORD", "0123456789abcdef")
+	t.Setenv("SESSION_SECRET", "0123456789abcdef0123456789abcdef")
+	c, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ArchiveAll || c.TrafficCapGB != 70 {
+		t.Fatalf("on Render: archive %v, cap %d", c.ArchiveAll, c.TrafficCapGB)
+	}
+	t.Setenv("RENDER", "")
+	if c, _ = loadConfig(); !c.ArchiveAll || c.TrafficCapGB != 0 {
+		t.Fatalf("own server: archive %v, cap %d", c.ArchiveAll, c.TrafficCapGB)
+	}
+}
