@@ -537,14 +537,20 @@
   function setStatus(_, text) { statusEl.textContent = text.charAt(0).toUpperCase() + text.slice(1); }
   // per camera: green "free" and, if any, yellow "probably free"
   function setCount(el, free, maybe) {
+    // "3 свободных места | 1 вероятно свободно", "1 вероятно свободное" or "0 мест нет"
     var b = el.querySelector('.pk-count b'), sp = el.querySelector('.pk-count span');
-    b.textContent = free; b.classList.toggle('zero', free === 0 && !maybe);
-    sp.textContent = free ? plural(free, 'свободное место', 'свободных места', 'свободных мест') : (maybe ? 'свободных' : 'мест нет');
+    var onlyMaybe = !free && maybe;
+    b.textContent = onlyMaybe ? maybe : free;
+    b.classList.toggle('zero', !free && !maybe);
+    b.classList.toggle('maybe', !!onlyMaybe);
+    sp.textContent = onlyMaybe ? plural(maybe, 'вероятно свободное', 'вероятно свободных', 'вероятно свободных')
+      : free ? plural(free, 'свободное место', 'свободных места', 'свободных мест') : 'мест нет';
     var m = el.querySelector('.pk-maybe');
-    if (!maybe) { if (m) m.remove(); return; }
+    if (!(free && maybe)) { if (m) m.remove(); return; }
     if (!m) { m = document.createElement('span'); m.className = 'pk-maybe'; el.querySelector('.pk-count').appendChild(m); }
-    m.textContent = '+ ' + maybe + ' ' + plural(maybe, 'вероятно свободное', 'вероятно свободных', 'вероятно свободных');
+    m.textContent = '| ' + maybe + ' вероятно свободно';
   }
+
   function atTime(unix) { return new Date(unix * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); }
   var refreshBtn = document.querySelector('.js-refresh');
 

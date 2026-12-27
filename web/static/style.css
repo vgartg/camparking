@@ -257,6 +257,7 @@ svg.inline { width: 13px; height: 13px; fill: var(--muted); vertical-align: -2px
 .pk-info .pk-count b.zero { color: var(--red); }
 .pk-info .pk-count { flex-wrap: wrap; }
 .pk-info .pk-maybe { color: #f2c230; font-weight: 600; }
+.pk-info .pk-count b.maybe { color: #f2c230; }
 .pk-info .pk-sub { color: var(--muted); font-size: calc(15.5px * var(--fs)); margin-top: 4px; }
 .lg-lane { border-top: 2px dashed #ffd84a; height: 0 !important; margin-left: 8px; }
 .pk-check { display: flex; align-items: center; gap: 8px; font-size: calc(17px * var(--fs)); color: var(--muted); cursor: pointer; }
