@@ -136,8 +136,12 @@ func (a *App) apiArchive(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusRequestedRangeNotSatisfiable, map[string]string{"error": re.msg})
 			return
 		}
-		slog.Warn("archive", "err", err)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Дом.ру не отдал запись"})
+		slog.Warn("archive", "camera", cam, "err", err)
+		out := map[string]string{"error": "Дом.ру не отдал запись"}
+		if pr.Admin {
+			out["detail"] = err.Error() // the owner sees why, for debugging
+		}
+		writeJSON(w, http.StatusBadGateway, out)
 		return
 	}
 	defer body.Close()
