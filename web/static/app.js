@@ -48,7 +48,7 @@
     var img = card.querySelector('.snap');
     var video = card.querySelector('.live');
     var badge = card.querySelector('.badge');
-    var liveBtn = card.querySelector('.js-live');
+    var liveBtn = card.querySelector('.js-live'), soundBtn = card.querySelector('.js-sound');
     var openBtn = card.querySelector('.js-open');
     var cam = card.dataset.camera !== '0' ? card.dataset.camera : '';
     var player = null, liveTimer = null, failTimer = null, snapTimer = null, retryTimer = null, retryDelay = 2000, gotFrames = false;
@@ -69,6 +69,14 @@
     loadSnap();
 
     // ---------- live video ----------
+    function setSound(on) {
+      if (!soundBtn) return;
+      video.muted = !on;
+      soundBtn.classList.toggle('on', on);
+      soundBtn.querySelector('use').setAttribute('href', on ? '#i-sound' : '#i-mute');
+      soundBtn.setAttribute('aria-label', on ? 'Выключить звук' : 'Включить звук');
+    }
+    if (soundBtn) soundBtn.addEventListener('click', function (e) { e.stopPropagation(); setSound(video.muted); });
     function setLiveBtn(on) {
       if (!liveBtn) return;
       liveBtn.querySelector('use').setAttribute('href', on ? '#i-stop' : '#i-play');
@@ -77,7 +85,8 @@
     function stopLive() {
       clearTimeout(liveTimer); clearTimeout(retryTimer); clearTimeout(failTimer);
       if (player) { try { player.destroy(); } catch (e) {} player = null; }
-      video.hidden = true; img.hidden = false;
+      video.hidden = true; img.hidden = false; video.muted = true;
+      if (soundBtn) { soundBtn.hidden = true; setSound(false); }
       badge.textContent = 'фото'; badge.classList.remove('on');
       setLiveBtn(false);
       nextSnap(0);
@@ -109,6 +118,8 @@
         console.warn('[domofon] player error', type, detail, info);
         failed(auto);
       });
+      // a speaker button only on cameras whose stream carries sound
+      player.on(mpegts.Events.MEDIA_INFO, function (mi) { if (soundBtn && mi && mi.hasAudio) soundBtn.hidden = false; });
       player.attachMediaElement(video);
       player.load();
       video.hidden = false; img.hidden = true;

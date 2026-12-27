@@ -241,12 +241,12 @@ func (a *App) sameBuilding(ctx context.Context, doors []Door, cams []Camera) (bo
 
 func (a *App) setCookie(w http.ResponseWriter, name, value string, age time.Duration) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: int(age.Seconds()),
-		HttpOnly: true, Secure: a.sessions.secure, SameSite: http.SameSiteStrictMode})
+		HttpOnly: true, Secure: a.sessions.secure, SameSite: http.SameSiteLaxMode})
 }
 
 func (a *App) dropCookie(w http.ResponseWriter, name string) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: a.sessions.secure, SameSite: http.SameSiteStrictMode})
+		HttpOnly: true, Secure: a.sessions.secure, SameSite: http.SameSiteLaxMode})
 }
 
 func (a *App) keepResidentCopies(w http.ResponseWriter, r Resident, creds *Creds) {

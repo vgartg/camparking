@@ -99,6 +99,11 @@ details.alt[open] summary { margin-bottom: 14px; }
   color: #ddd; background: rgba(0,0,0,.6); pointer-events: none;
 }
 .badge.on { background: var(--red); color: #fff; }
+.sound { position: absolute; right: 10px; bottom: 10px; width: 44px; height: 44px; border: 0; border-radius: 50%;
+  display: grid; place-items: center; background: rgba(0,0,0,.6); color: #fff; cursor: pointer; z-index: 2; }
+.sound svg { width: 22px; height: 22px; fill: currentColor; }
+.sound.on { background: var(--red); }
+body.editing .sound { display: none; }
 .meta { padding: 14px 16px 0; }
 .meta h2 { margin: 0; font-size: calc(20.5px * var(--fs)); font-weight: 600; }
 .meta p { margin: 3px 0 0; font-size: calc(15.5px * var(--fs)); color: var(--dim); }
@@ -176,8 +181,6 @@ svg.inline { width: 13px; height: 13px; fill: var(--muted); vertical-align: -2px
 .pk-summary { display: flex; gap: 20px; align-items: center; background: var(--card); border-radius: var(--radius); padding: 20px 22px; margin-bottom: 18px; flex-wrap: wrap; }
 .pk-side { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 220px; }
 .pk-status { color: var(--muted); font-size: calc(17px * var(--fs)); }
-.pk-total { color: #3ccf6e; font-weight: 700; font-size: calc(20px * var(--fs)); }
-.pk-total.zero { color: var(--text, #e8e8e8); }
 .pk-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .pk-grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
 .pk-card { background: var(--card); border-radius: var(--radius); overflow: hidden; }
@@ -215,6 +218,8 @@ svg.inline { width: 13px; height: 13px; fill: var(--muted); vertical-align: -2px
 .pk-info .pk-count { display: flex; align-items: baseline; gap: 10px; }
 .pk-info .pk-count b { font-size: calc(31px * var(--fs)); color: var(--ok); }
 .pk-info .pk-count b.zero { color: var(--red); }
+.pk-info .pk-count { flex-wrap: wrap; }
+.pk-info .pk-maybe { color: #f2c230; font-weight: 600; }
 .pk-info .pk-sub { color: var(--muted); font-size: calc(15.5px * var(--fs)); margin-top: 4px; }
 .lg-lane { border-top: 2px dashed #ffd84a; height: 0 !important; margin-left: 8px; }
 .pk-check { display: flex; align-items: center; gap: 8px; font-size: calc(17px * var(--fs)); color: var(--muted); cursor: pointer; }

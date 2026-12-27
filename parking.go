@@ -26,12 +26,13 @@ const (
 )
 
 type ParkingCamResult struct {
-	Key  string `json:"key"`
-	Name string `json:"name"`
-	Free int    `json:"free"`
-	Cars int    `json:"cars"`
-	Note string `json:"note,omitempty"`
-	Img  string `json:"img,omitempty"` // data:image/jpeg;base64,...
+	Key   string `json:"key"`
+	Name  string `json:"name"`
+	Free  int    `json:"free"`
+	Maybe int    `json:"maybe,omitempty"` // "probably free" (yellow)
+	Cars  int    `json:"cars"`
+	Note  string `json:"note,omitempty"`
+	Img   string `json:"img,omitempty"` // data:image/jpeg;base64,...
 }
 
 type ParkingResult struct {
@@ -172,7 +173,7 @@ func (a *App) apiParkingResult(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Name = name
 		c.Note = "" // shown to everyone: nothing free-form from a browser
-		if c.Free < 0 || c.Free > 200 || c.Cars < 0 || c.Cars > 500 || len(c.Key) > 40 || len(c.Name) > 80 || len(c.Note) > 200 ||
+		if c.Free < 0 || c.Free > 200 || c.Maybe < 0 || c.Maybe > 200 || c.Cars < 0 || c.Cars > 500 || len(c.Key) > 40 || len(c.Name) > 80 || len(c.Note) > 200 ||
 			len(c.Img) > parkingMaxImg || !isJPEGDataURL(c.Img) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "неверные данные камеры"})
 			return

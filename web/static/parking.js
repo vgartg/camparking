@@ -9,7 +9,7 @@
   var PERSON = 0, VEHICLES = { 2: 1, 5: 1, 7: 1 };
   var MIN_SCORE = 0.35, LANE_SCORE = 0.25, WEAK_SCORE = 0.1, NEAR_H = 0.03, SAMPLES = 300;
   // a lane drawn up to this close to the frame edge is taken as going on to it
-  var EDGE_SNAP = 0.06, EDGE_KEEP = 0.03;
+  var EDGE_SNAP = 0.06, EDGE_KEEP = 0.03, TIGHT = 0.97, TIGHT_EDGE = 0.75;
   var ORT_DIR = '/static/vendor/ort-1.31.1/', MODEL_URL = '/static/models/yolox-tiny/yolox_tiny.onnx', NET = 416;
   var ADMIN = !!boot.admin;
 
@@ -92,7 +92,7 @@
       var pts = l.p, lens = l.L || pts.map(function (pt) { return laneLen(l, pt[0]); });
       for (var i = 0; i < out.length; i++) {
         var m = out[i], end = m.p[m.p.length - 1], dx = pts[0][0] - end[0];
-        if (m.k !== l.k || dx < -0.02 || dx > 0.015 || Math.abs(pts[0][1] - end[1]) > 0.015) continue;
+        if (m.k !== l.k || !m.y !== !l.y || dx < -0.02 || dx > 0.015 || Math.abs(pts[0][1] - end[1]) > 0.015) continue;
         pts.forEach(function (pt, j) {
           var last = m.p[m.p.length - 1];
           if (pt[0] <= last[0] + 0.002) { m.L[m.L.length - 1] = Math.min(m.L[m.L.length - 1], lens[j]); return; }
@@ -101,7 +101,7 @@
         if (l.o) m.o = (m.o || []).concat(l.o);
         return;
       }
-      out.push({ c: l.c, k: l.k, p: pts.slice(), L: lens.slice(), o: l.o ? l.o.slice() : undefined });
+      out.push({ c: l.c, k: l.k, y: l.y ? true : undefined, p: pts.slice(), L: lens.slice(), o: l.o ? l.o.slice() : undefined });
     });
     return out;
   }
@@ -440,6 +440,12 @@
           if (x + sl * nd > a1 + 1e-9) break;
           slots.push(sl); x += sl * nd;
         }
+        // Not quite the margin, but a car fits: "probably free" (yellow).
+        var tight = false;
+        if (!slots.length) {
+          var ml = laneLen(l, clampX((a0 + a1) / 2), scale);
+          if (a1 - a0 >= ml * (atL || atR ? TIGHT_EDGE : TIGHT)) { slots.push(Math.min(ml, a1 - a0)); nd = (a1 - a0) / slots[0]; x = a1; tight = true; }
+        }
         var gap = slots.length ? (a1 - x) / (slots.length + 1) : 0, pos = a0 + gap;
         slots.forEach(function (sl) {
           var cx = Math.min(1, Math.max(0, pos + sl * nd / 2)), sh = carH(l, sl, aspect), cy = laneY(l, clampX(cx));
@@ -447,6 +453,9 @@
           if (atL || atR) { sx0 = Math.max(0.005, sx0); sx1 = Math.min(0.995, sx1); }
           var spot = [sx0, cy - sh, sx1 - sx0, sh];
           if (atL || atR) spot.edge = true;
+          // yellow: tight, cut by the frame edge, or on a stretch the owner
+          // marked as one where a car may get in the way of others
+          if (tight || atL || atR || l.y) spot.maybe = true;
           spots.push(spot);
           pos += sl * nd + gap;
         });
@@ -492,12 +501,12 @@
     results.forEach(function (r) {
       r.spots.forEach(function (b) {
         n++;
-        var x = b[0] * cw, y = b[1] * ch, w = b[2] * cw, h = b[3] * ch;
-        ctx.fillStyle = 'rgba(60,207,110,.40)'; ctx.fillRect(x, y, w, h);
-        ctx.lineWidth = lw * 1.5; ctx.strokeStyle = '#3ccf6e'; ctx.strokeRect(x, y, w, h);
+        var x = b[0] * cw, y = b[1] * ch, w = b[2] * cw, h = b[3] * ch, col = b.maybe ? '#f2c230' : '#3ccf6e';
+        ctx.fillStyle = b.maybe ? 'rgba(242,194,48,.38)' : 'rgba(60,207,110,.40)'; ctx.fillRect(x, y, w, h);
+        ctx.lineWidth = lw * 1.5; ctx.strokeStyle = col; ctx.strokeRect(x, y, w, h);
         var rad = Math.max(9, Math.min(w, h) * 0.3);
-        ctx.fillStyle = '#3ccf6e'; ctx.beginPath(); ctx.arc(x + w / 2, y + h / 2, rad, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#0b2a14'; ctx.font = 'bold ' + Math.round(rad * 1.2) + 'px Roboto, sans-serif';
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x + w / 2, y + h / 2, rad, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = b.maybe ? '#2e2400' : '#0b2a14'; ctx.font = 'bold ' + Math.round(rad * 1.2) + 'px Roboto, sans-serif';
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(n), x + w / 2, y + h / 2 + 1);
       });
     });
@@ -521,17 +530,17 @@
     var h = Math.floor(m / 60);
     return h + ' ' + plural(h, 'час', 'часа', 'часов') + ' назад';
   }
-  // the big total in front of the status line: what people come for
-  function setStatus(total, text) {
-    statusEl.textContent = '';
-    if (total != null) {
-      var b = document.createElement('b');
-      b.className = 'pk-total' + (total ? '' : ' zero');
-      b.textContent = total ? 'Свободно ' + total + ' ' + plural(total, 'место', 'места', 'мест') : 'Свободных мест нет';
-      statusEl.appendChild(b);
-      statusEl.appendChild(document.createTextNode(' · '));
-    }
-    statusEl.appendChild(document.createTextNode(text));
+  // No grand total: cameras overlap, so one place may be counted twice.
+  function setStatus(_, text) { statusEl.textContent = text.charAt(0).toUpperCase() + text.slice(1); }
+  // per camera: green "free" and, if any, yellow "probably free"
+  function setCount(el, free, maybe) {
+    var b = el.querySelector('.pk-count b'), sp = el.querySelector('.pk-count span');
+    b.textContent = free; b.classList.toggle('zero', free === 0 && !maybe);
+    sp.textContent = free ? plural(free, 'свободное место', 'свободных места', 'свободных мест') : (maybe ? 'свободных' : 'мест нет');
+    var m = el.querySelector('.pk-maybe');
+    if (!maybe) { if (m) m.remove(); return; }
+    if (!m) { m = document.createElement('span'); m.className = 'pk-maybe'; el.querySelector('.pk-count').appendChild(m); }
+    m.textContent = '+ ' + maybe + ' ' + plural(maybe, 'вероятно свободное', 'вероятно свободных', 'вероятно свободных');
   }
   function atTime(unix) { return new Date(unix * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); }
   var refreshBtn = document.querySelector('.js-refresh');
@@ -550,8 +559,7 @@
         if (c.img) el.querySelector('img').src = c.img;
         el.querySelector('.badge').textContent = atTime(last.at);
         el.querySelector('h2').textContent = c.name;
-        var b = el.querySelector('.pk-count b'); b.textContent = c.free; b.classList.toggle('zero', c.free === 0);
-        el.querySelector('.pk-count span').textContent = c.free ? plural(c.free, 'свободное место', 'свободных места', 'свободных мест') : 'мест нет';
+        setCount(el, c.free, c.maybe || 0);
         grid.appendChild(el);
       });
     }
@@ -637,7 +645,8 @@
               var aspect = img.naturalWidth / img.naturalHeight;
               lastCars[c.key] = det.cars;
               var results = camLanes.map(function (l) { return analyzeLane(l, det.cars, det.people, aspect, det.weak, det.all); });
-              var free = results.reduce(function (s, r) { return s + r.spots.length; }, 0);
+              var free = 0, maybe = 0;
+              results.forEach(function (r) { r.spots.forEach(function (b) { if (b.maybe) maybe++; else free++; }); });
               total += free;
               draw(el.querySelector('canvas'), img, det.cars, results, camLanes);
               badge.textContent = hhmm();
@@ -646,11 +655,10 @@
                 noLanes++;
                 b.textContent = '—'; el.querySelector('.pk-count span').textContent = 'нет разметки';
               } else {
-                b.textContent = free; b.classList.toggle('zero', free === 0);
-                el.querySelector('.pk-count span').textContent = free ? plural(free, 'свободное место', 'свободных места', 'свободных мест') : 'мест нет';
+                setCount(el, free, maybe);
               }
               var carsN = results.reduce(function (s, r) { return s + r.attached.length; }, 0);
-              if (camLanes.length) shared.push({ key: c.key, name: c.name, free: free, cars: carsN, note: '', img: frameJPEG(el.querySelector('canvas')) });
+              if (camLanes.length) shared.push({ key: c.key, name: c.name, free: free, maybe: maybe, cars: carsN, note: '', img: frameJPEG(el.querySelector('canvas')) });
             });
           }).catch(function (e) {
             failed++;
@@ -792,7 +800,7 @@
     var ctx = drawCanvas.getContext('2d'), cw = drawCanvas.width, ch = drawCanvas.height, lw = Math.max(1.5, cw / 640);
     ctx.drawImage(frameImg, 0, 0, cw, ch);
     lanesOf(camSel.value, draftLanes).forEach(function (l, i) {
-      strokeLane(ctx, l, cw, ch, lw, '#ffd84a');
+      strokeLane(ctx, l, cw, ch, lw, l.y ? '#ff8a3d' : '#ffd84a');
       ctx.fillStyle = '#ffd84a'; ctx.font = 'bold ' + Math.round(14 * cw / 800) + 'px Roboto, sans-serif';
       ctx.fillText(String(i + 1), l.p[0][0] * cw + 4, l.p[0][1] * ch - 6);
       // pillars and other fixed obstacles: thick red along the lane
@@ -819,7 +827,15 @@
       var li = document.createElement('li');
       li.innerHTML = '<span></span><button class="icon" title="Удалить"><svg><use href="#i-trash"/></svg></button>';
       var no = (l.o || []).length;
-      li.querySelector('span').textContent = 'Полоса ' + (i + 1) + ' — машины стоят ' + (l.k === 'p' ? 'вдоль' : 'передом') + (no ? ', помех: ' + no : '');
+      li.querySelector('span').textContent = 'Полоса ' + (i + 1) + ' — машины стоят ' + (l.k === 'p' ? 'вдоль' : 'передом') + (no ? ', помех: ' + no : '') + (l.y ? ', места жёлтые' : '');
+      var yb = document.createElement('button');
+      yb.className = 'btn small flat'; yb.textContent = l.y ? 'Места обычные' : 'Может мешать проезду';
+      yb.title = 'Места на этой полосе будут показываться жёлтыми — «вероятно свободно»';
+      yb.addEventListener('click', function () {
+        var cp = Object.assign({}, l); if (cp.y) delete cp.y; else cp.y = true;
+        draftLanes[draftLanes.indexOf(l)] = cp; renderLaneList(); redraw();
+      });
+      li.insertBefore(yb, li.lastChild);
       li.querySelector('button').addEventListener('click', function () {
         draftLanes.splice(draftLanes.indexOf(l), 1); renderLaneList(); redraw();
       });

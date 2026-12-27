@@ -32,13 +32,23 @@ func (s *Sessions) issue(w http.ResponseWriter, user string) {
 	value := base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + s.sign(payload)
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: value, Path: "/", MaxAge: int(sessionTTL.Seconds()),
-		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteStrictMode,
+		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode,
 	})
 }
 
 func (s *Sessions) clear(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteStrictMode})
+		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode})
+}
+
+// refresh re-issues a session that is more than a day old, so anyone who
+// visits at least once a month stays signed in.
+func (s *Sessions) refresh(w http.ResponseWriter, r *http.Request) {
+	subj, exp, ok := s.parse(r)
+	if !ok || time.Until(time.Unix(exp, 0)) > sessionTTL-24*time.Hour {
+		return
+	}
+	s.issue(w, subj)
 }
 
 func (s *Sessions) valid(r *http.Request) bool {
@@ -48,34 +58,40 @@ func (s *Sessions) valid(r *http.Request) bool {
 
 // subject returns who the session belongs to: "a" (owner) or "r:<id>:<ver>".
 func (s *Sessions) subject(r *http.Request) (string, bool) {
+	subj, _, ok := s.parse(r)
+	if ok && !strings.HasPrefix(subj, "r:") {
+		subj = "a" // owner (older cookies carry the owner's login here)
+	}
+	return subj, ok
+}
+
+// parse checks the cookie and returns its raw subject and expiry.
+func (s *Sessions) parse(r *http.Request) (string, int64, bool) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return "", false
+		return "", 0, false
 	}
 	enc, sig, ok := strings.Cut(c.Value, ".")
 	if !ok {
-		return "", false
+		return "", 0, false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(enc)
 	if err != nil {
-		return "", false
+		return "", 0, false
 	}
 	payload := string(raw)
 	if !hmac.Equal([]byte(sig), []byte(s.sign(payload))) {
-		return "", false
+		return "", 0, false
 	}
 	subj, expStr, ok := strings.Cut(payload, "|")
 	if !ok {
-		return "", false
+		return "", 0, false
 	}
 	exp, err := strconv.ParseInt(expStr, 10, 64)
 	if err != nil || time.Now().Unix() >= exp {
-		return "", false
+		return "", 0, false
 	}
-	if !strings.HasPrefix(subj, "r:") {
-		subj = "a" // owner (older cookies carry the owner's login here)
-	}
-	return subj, true
+	return subj, exp, true
 }
 
 func (s *Sessions) sign(payload string) string {

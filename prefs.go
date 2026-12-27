@@ -45,6 +45,9 @@ type ParkingLane struct {
 	// stretches of the lane always hidden from the camera (a pillar, a pole):
 	// pairs of x from 0 to 1; nothing there is ever counted as free
 	Occl [][2]float64 `json:"o,omitempty"`
+	// a car parked here may get in the way of others: places are shown as
+	// "probably free" (yellow), never as plainly free
+	Maybe bool `json:"y,omitempty"`
 }
 
 const (
@@ -183,7 +186,7 @@ func (a *App) setPrefsCookie(w http.ResponseWriter, p Prefs) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: prefsCookie, Value: v, Path: "/", MaxAge: 365 * 24 * 3600,
-		HttpOnly: true, Secure: a.sessions.secure, SameSite: http.SameSiteStrictMode})
+		HttpOnly: true, Secure: a.sessions.secure, SameSite: http.SameSiteLaxMode})
 }
 
 func (a *App) restorePrefs(r *http.Request) {

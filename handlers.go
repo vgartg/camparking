@@ -269,7 +269,8 @@ func (a *App) auth(next http.HandlerFunc) http.Handler {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
-			a.sessions.clear(w)
+			// Leave the cookie alone: a browser may simply not have sent it this
+			// time, and wiping it here logged people out for no reason.
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
@@ -284,6 +285,7 @@ func (a *App) auth(next http.HandlerFunc) http.Handler {
 			a.restoreResident(r, pr.ID)
 			a.markSeen(pr.ID)
 		}
+		a.sessions.refresh(w, r)
 		w.Header().Set("Cache-Control", "no-store")
 		if who, ok := r.Context().Value(meterKey{}).(*string); ok {
 			*who = pr.meterID()
@@ -380,12 +382,12 @@ func (a *App) restoreFromBackup(r *http.Request) {
 
 func (a *App) setBackup(w http.ResponseWriter, creds *Creds) {
 	http.SetCookie(w, &http.Cookie{Name: backupCookie, Value: a.store.backup(creds), Path: "/",
-		MaxAge: 180 * 24 * 3600, HttpOnly: true, Secure: a.sessions.secure, SameSite: http.SameSiteStrictMode})
+		MaxAge: 180 * 24 * 3600, HttpOnly: true, Secure: a.sessions.secure, SameSite: http.SameSiteLaxMode})
 }
 
 func (a *App) clearBackup(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: backupCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: a.sessions.secure, SameSite: http.SameSiteStrictMode})
+		HttpOnly: true, Secure: a.sessions.secure, SameSite: http.SameSiteLaxMode})
 }
 
 func (a *App) render(w http.ResponseWriter, page string, data map[string]any) {
