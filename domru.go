@@ -558,7 +558,11 @@ func (d *Domru) openVideo(ctx context.Context, cameraID int, q url.Values) (io.R
 	if err != nil {
 		return nil, err
 	}
-	resp, err := d.stream.Do(req)
+	client := d.stream
+	if q.Has("TS") {
+		client = archiveHTTP // finding an old moment in the record takes longer
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, errors.New("видеосервер Дом.ру не ответил")
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,6 +21,17 @@ const (
 	archiveTZ   = 3 * 3600 // the house is on Moscow time
 	archiveDays = 14
 )
+
+// archiveHTTP opens archive streams: like live ones, but the video server may
+// think for a while before the first byte of an old record.
+var archiveHTTP = &http.Client{Transport: &http.Transport{
+	Proxy:                 http.ProxyFromEnvironment,
+	DialContext:           (&net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	TLSHandshakeTimeout:   8 * time.Second,
+	ResponseHeaderTimeout: 25 * time.Second,
+	MaxIdleConns:          4,
+	IdleConnTimeout:       30 * time.Second,
+}}
 
 // ErrArchiveRange: Dom.ru has no record for that moment (too old, or not yet).
 type archiveRangeError struct{ msg string }
