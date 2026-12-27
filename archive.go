@@ -26,14 +26,27 @@ type archiveRangeError struct{ msg string }
 
 func (e *archiveRangeError) Error() string { return e.msg }
 
-// OpenArchive opens the recording of a camera from the unix time ts.
+// OpenArchive opens the recording of a camera from the unix time ts. Dom.ru
+// sometimes cannot cut the record at that very second (error 11043): then a
+// few nearby moments are tried.
 func (d *Domru) OpenArchive(ctx context.Context, cameraID int, ts int64) (io.ReadCloser, error) {
-	q := url.Values{
-		"TS": {strconv.FormatInt(ts, 10)}, "TZ": {strconv.Itoa(archiveTZ)},
-		"LightStream": {"0"}, "Format": {"H264"}, "Speed": {"-1.0"},
-	}
 	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
+	for i, shift := range []int64{0, 0, 10, 30, -20, 60} {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(400 * time.Millisecond):
+			}
+		}
+		at := ts + shift
+		if at > time.Now().Unix()-5 {
+			continue
+		}
+		q := url.Values{
+			"TS": {strconv.FormatInt(at, 10)}, "TZ": {strconv.Itoa(archiveTZ)},
+			"LightStream": {"0"}, "Format": {"H264"}, "Speed": {"-1.0"},
+		}
 		body, err := d.openVideo(ctx, cameraID, q)
 		if err == nil {
 			return body, nil
@@ -52,7 +65,6 @@ func (d *Domru) OpenArchive(ctx context.Context, cameraID int, ts int64) (io.Rea
 			return nil, err
 		}
 		lastErr = err
-		time.Sleep(time.Duration(attempt+1) * 700 * time.Millisecond)
 	}
 	return nil, lastErr
 }
@@ -137,7 +149,7 @@ func (a *App) apiArchive(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		slog.Warn("archive", "camera", cam, "err", err)
-		out := map[string]string{"error": "Дом.ру не отдал запись"}
+		out := map[string]string{"error": "Дом.ру не отдал запись за это время. Попробуйте соседнее время или повторите через минуту."}
 		if pr.Admin {
 			out["detail"] = err.Error() // the owner sees why, for debugging
 		}
