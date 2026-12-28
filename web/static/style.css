@@ -111,6 +111,12 @@ body.editing .sound { display: none; }
 .actions .btn:only-child { grid-column: 1 / -1; }
 .actions.has-ar { grid-template-columns: auto auto 1fr; }
 .actions.has-ar .btn:nth-child(2):last-child { grid-column: 2 / -1; }
+/* phones: video and archive side by side, the door button gets its own row */
+@media (max-width: 480px) {
+  .actions.has-ar { grid-template-columns: 1fr 1fr; }
+  .actions.has-ar .btn:nth-child(3) { grid-column: 1 / -1; }
+  .actions.has-ar .btn:nth-child(2):last-child { grid-column: auto; }
+}
 /* ---------- archive ---------- */
 .ar-box { max-width: 900px; }
 .ar-screen { position: relative; aspect-ratio: 16 / 9; background: var(--screen); border-radius: 8px; overflow: hidden; }
