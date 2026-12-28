@@ -18,7 +18,7 @@
   var PERSON = 0, VEHICLES = { 2: 1, 5: 1, 7: 1 };
   var MIN_SCORE = 0.35, LANE_SCORE = 0.25, WEAK_SCORE = 0.1, NEAR_H = 0.03, SAMPLES = 300;
   // a lane drawn up to this close to the frame edge is taken as going on to it
-  var EDGE_SNAP = 0.06, EDGE_KEEP = 0.03, TIGHT = 0.85, TIGHT_EDGE = 0.6, HIDE_COVER = 0.55, BLOCK_H = 0.45;
+  var EDGE_SNAP = 0.06, EDGE_KEEP = 0.03, TIGHT = 0.85, TIGHT_EDGE = 0.45, TIGHT_HIDDEN = 0.5, HIDE_COVER = 0.55, BLOCK_H = 0.45;
   var ORT_DIR = '/static/vendor/ort-1.31.1/', MODEL_URL = '/static/models/yolox-tiny/yolox_tiny.onnx', NET = 416;
   var ADMIN = !!boot.admin;
 
@@ -551,7 +551,7 @@
           // the owner's car size is the floor here: on a wide-angle camera the
           // cars seen nearby can make the calibrated size too small
           var mo = atL || atR ? ml : Math.max(ml, laneLen(l, clampX((a0 + a1) / 2)));
-          if (a1 - a0 >= mo * (atL || atR || nearHidden ? TIGHT_EDGE : TIGHT)) { slots.push(Math.min(ml, a1 - a0)); nd = (a1 - a0) / slots[0]; x = a1; tight = true; }
+          if (a1 - a0 >= mo * (atL || atR ? TIGHT_EDGE : nearHidden ? TIGHT_HIDDEN : TIGHT)) { slots.push(Math.min(ml, a1 - a0)); nd = (a1 - a0) / slots[0]; x = a1; tight = true; }
         }
         var gap = slots.length ? (a1 - x) / (slots.length + 1) : 0, pos = a0 + gap;
         slots.forEach(function (sl, si) {
