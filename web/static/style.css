@@ -239,9 +239,9 @@ svg.inline { width: 13px; height: 13px; fill: var(--muted); vertical-align: -2px
 .pk-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .pk-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; background: var(--field); border-radius: 6px; font-size: calc(17px * var(--fs)); }
 .pk-list .icon { background: transparent; width: 30px; height: 30px; }
-.pk-legend { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: calc(15.5px * var(--fs)); }
-.pk-legend i { width: 14px; height: 10px; border-radius: 2px; display: inline-block; }
-.pk-legend i + * , .pk-legend .lg-car { margin-left: 8px; }
+.pk-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; color: var(--muted); font-size: calc(15.5px * var(--fs)); }
+.pk-legend span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pk-legend i { width: 14px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
 .lg-free { background: rgba(60,207,110,.55); border: 1px solid var(--ok); }
 .lg-maybe { background: rgba(242,194,48,.5); border: 1px solid #f2c230; }
 .lg-car { border: 1px solid #fff; }
@@ -259,7 +259,7 @@ svg.inline { width: 13px; height: 13px; fill: var(--muted); vertical-align: -2px
 .pk-info .pk-maybe { color: #f2c230; font-weight: 600; }
 .pk-info .pk-count b.maybe { color: #f2c230; }
 .pk-info .pk-sub { color: var(--muted); font-size: calc(15.5px * var(--fs)); margin-top: 4px; }
-.lg-lane { border-top: 2px dashed #ffd84a; height: 0 !important; margin-left: 8px; }
+.lg-lane { border-top: 2px dashed #ffd84a; height: 0 !important; }
 .pk-check { display: flex; align-items: center; gap: 8px; font-size: calc(17px * var(--fs)); color: var(--muted); cursor: pointer; }
 .pk-check input { accent-color: var(--red); width: 16px; height: 16px; }
 

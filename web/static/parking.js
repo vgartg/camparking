@@ -481,12 +481,14 @@
       cars.forEach(function (c) {
         var edgeR = c[0] + c[2], edgeL = c[0], yb = c[1] + c[3];
         var near = function (x) { var xc = Math.min(x1, Math.max(x0, x)); return Math.abs(yb - laneY(l, xc)) < Math.max(carH(l, laneLen(l, xc), aspect) * 0.6, 0.03); };
-        if (Math.abs(edgeR - s0) < 0.035 && near(s0)) {
+        // a car already seen whole does not go on behind the pillar
+        var whole = function (x) { return c[2] >= laneLen(l, Math.min(x1, Math.max(x0, x)), scale) * 0.8; };
+        if (Math.abs(edgeR - s0) < 0.035 && near(s0) && !whole(s0)) {
           // at least half a car: the visible part may be the car's narrow end
           var Lr = laneLen(l, Math.min(x1, Math.max(x0, s1))), rest = Math.max(Lr - c[2] - (s1 - s0), Lr * 0.5);
           through.push([s1, s1 + rest]);
         }
-        if (Math.abs(edgeL - s1) < 0.035 && near(s1)) {
+        if (Math.abs(edgeL - s1) < 0.035 && near(s1) && !whole(s1)) {
           var Ll = laneLen(l, Math.min(x1, Math.max(x0, s0))), restL = Math.max(Ll - c[2] - (s1 - s0), Ll * 0.5);
           through.push([s0 - restL, s0]);
         }
@@ -538,11 +540,19 @@
         // twentieth of the car would stand outside the picture
         var nd = atL || atR ? 0.95 : need, nearHidden = hidL || hidR;
         // pack whole cars one by one (they get smaller further away), then spread the slack
-        var slots = [], x = a0;
+        var slots = [], steps = [], loose = [], x = a0;
         while (true) {
           var sl = laneLen(l, clampX(x + laneLen(l, clampX(x), scale) / 2), scale);
           if (x + sl * nd > a1 + 1e-9) break;
-          slots.push(sl); x += sl * nd;
+          slots.push(sl); steps.push(sl * nd); x += sl * nd;
+        }
+        // Whole places with the margin are packed; the rest of the stretch may
+        // still hold one more car without it: that one is "probably free".
+        if (slots.length) {
+          var sr = laneLen(l, clampX(x + (a1 - x) / 2), scale), endT = atR ? TIGHT_EDGE : hidR ? TIGHT_HIDDEN : TIGHT;
+          if (a1 - x >= Math.max(sr, laneLen(l, clampX(x + (a1 - x) / 2))) * endT) {
+            loose[slots.length] = true; slots.push(Math.min(sr, a1 - x)); steps.push(a1 - x); x = a1;
+          }
         }
         // Not quite the margin, but a car fits: "probably free" (yellow).
         var tight = false;
@@ -551,11 +561,11 @@
           // the owner's car size is the floor here: on a wide-angle camera the
           // cars seen nearby can make the calibrated size too small
           var mo = atL || atR ? ml : Math.max(ml, laneLen(l, clampX((a0 + a1) / 2)));
-          if (a1 - a0 >= mo * (atL || atR ? TIGHT_EDGE : nearHidden ? TIGHT_HIDDEN : TIGHT)) { slots.push(Math.min(ml, a1 - a0)); nd = (a1 - a0) / slots[0]; x = a1; tight = true; }
+          if (a1 - a0 >= mo * (atL || atR ? TIGHT_EDGE : nearHidden ? TIGHT_HIDDEN : TIGHT)) { slots.push(Math.min(ml, a1 - a0)); steps.push(a1 - a0); x = a1; tight = true; }
         }
         var gap = slots.length ? (a1 - x) / (slots.length + 1) : 0, pos = a0 + gap;
         slots.forEach(function (sl, si) {
-          var cx = Math.min(1, Math.max(0, pos + sl * nd / 2)), sh = carH(l, sl, aspect), cy = laneY(l, clampX(cx));
+          var cx = Math.min(1, Math.max(0, pos + steps[si] / 2)), sh = carH(l, sl, aspect), cy = laneY(l, clampX(cx));
           var sx0 = cx - sl / 2, sx1 = cx + sl / 2;
           if ((atL && si === 0) || (atR && si === slots.length - 1)) { sx0 = Math.max(0.005, sx0); sx1 = Math.min(0.995, sx1); }
           var spot = [sx0, cy - sh, sx1 - sx0, sh];
@@ -566,9 +576,9 @@
           // yellow: tight, cut by the frame edge, or on a stretch the owner
           // marked as one where a car may get in the way of others
           var byHidden = (hidL && si === 0) || (hidR && si === slots.length - 1);
-          if (tight || byEdge || byHidden || l.y) spot.maybe = true;
+          if (tight || loose[si] || byEdge || byHidden || l.y) spot.maybe = true;
           spots.push(spot);
-          pos += sl * nd + gap;
+          pos += steps[si] + gap;
         });
         run = -1;
       }
