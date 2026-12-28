@@ -18,7 +18,7 @@
   var PERSON = 0, VEHICLES = { 2: 1, 5: 1, 7: 1 };
   var MIN_SCORE = 0.35, LANE_SCORE = 0.25, WEAK_SCORE = 0.1, NEAR_H = 0.03, SAMPLES = 300;
   // a lane drawn up to this close to the frame edge is taken as going on to it
-  var EDGE_SNAP = 0.06, EDGE_KEEP = 0.03, TIGHT = 0.85, TIGHT_EDGE = 0.75, HIDE_COVER = 0.55, BLOCK_H = 0.45;
+  var EDGE_SNAP = 0.06, EDGE_KEEP = 0.03, TIGHT = 0.85, TIGHT_EDGE = 0.6, HIDE_COVER = 0.55, BLOCK_H = 0.45;
   var ORT_DIR = '/static/vendor/ort-1.31.1/', MODEL_URL = '/static/models/yolox-tiny/yolox_tiny.onnx', NET = 416;
   var ADMIN = !!boot.admin;
 
@@ -557,13 +557,16 @@
         slots.forEach(function (sl, si) {
           var cx = Math.min(1, Math.max(0, pos + sl * nd / 2)), sh = carH(l, sl, aspect), cy = laneY(l, clampX(cx));
           var sx0 = cx - sl / 2, sx1 = cx + sl / 2;
-          if (atL || atR) { sx0 = Math.max(0.005, sx0); sx1 = Math.min(0.995, sx1); }
+          if ((atL && si === 0) || (atR && si === slots.length - 1)) { sx0 = Math.max(0.005, sx0); sx1 = Math.min(0.995, sx1); }
           var spot = [sx0, cy - sh, sx1 - sx0, sh];
-          if (atL || atR) spot.edge = true;
+          // only the place at the frame edge is cut by it; the rest of the
+          // stretch is seen whole
+          var byEdge = (atL && si === 0) || (atR && si === slots.length - 1);
+          if (byEdge) spot.edge = true;
           // yellow: tight, cut by the frame edge, or on a stretch the owner
           // marked as one where a car may get in the way of others
           var byHidden = (hidL && si === 0) || (hidR && si === slots.length - 1);
-          if (tight || atL || atR || byHidden || l.y) spot.maybe = true;
+          if (tight || byEdge || byHidden || l.y) spot.maybe = true;
           spots.push(spot);
           pos += sl * nd + gap;
         });
@@ -584,13 +587,19 @@
         }
         if (clear < 9) return false;
       }
-      return !(weak || []).some(function (w) {
-        if (w[2] > 0.5 || w[3] > 0.55) return false;
+      // an unsure "maybe a car" (branches, glare) over the place: covering most
+      // of it, the place is dropped; covering a part, it is only "probably free"
+      var worst = 0;
+      (weak || []).forEach(function (w) {
+        if (w[2] > 0.5 || w[3] > 0.55) return;
         var ix = Math.max(0, Math.min(b[0] + b[2], w[0] + w[2]) - Math.max(b[0], w[0]));
         var iy = Math.max(0, Math.min(b[1] + b[3], w[1] + w[3]) - Math.max(b[1], w[1]));
         var wb = w[1] + w[3];
-        return ix * iy > b[2] * b[3] * 0.3 && wb > b[1] + b[3] * 0.4 && wb < b[1] + b[3] * 1.8;
+        if (wb > b[1] + b[3] * 0.4 && wb < b[1] + b[3] * 1.8) worst = Math.max(worst, ix * iy / (b[2] * b[3]));
       });
+      if (worst > 0.6) return false;
+      if (worst > 0.3) b.maybe = true;
+      return true;
     });
     return { spots: spots, attached: attached, hidden: hidden, scale: scale };
   }
